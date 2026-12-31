@@ -13,7 +13,15 @@ export type Path = { n: number; step: number; x: Float64Array; z: Float64Array; 
 const wrap = (i: number, n: number) => ((i % n) + n) % n
 
 /** Centre line, sideways normals, racing line and its curvature, every ~4 m. `track` is [x, y, z] in metres. */
-export function makePath(track: number[][], file: LapFile): Path {
+/** Measured road: centre, height, half width, slope to the right and racing line, one value per path point. */
+export type Survey = {
+  x: number[]; y: number[]; z: number[]; half: number[]; slope: number[]; line: number[]; reach: number
+  /** Metres to move the measured lap so its slow points sit in the corners. */
+  shift: number
+  kerb: number[][]; wall: number[][]; kind: number[][]; wire: number[][]; tree: number[][]; drop: number[][]
+  stands: number[][]; pits: number[][]; over: [number, number, number, string][]; bank: number[][][]
+}
+export function makePath(track: number[][], file: LapFile, sv?: Survey | null): Path {
   const n = file.line.length, T = track.length
   const p = { n, step: file.length / n } as Path
   for (const k of ['x', 'y', 'z', 'nx', 'nz', 'k', 'lk'] as const) p[k] = new Float64Array(n)
@@ -30,6 +38,7 @@ export function makePath(track: number[][], file: LapFile): Path {
       p[key][i] = b + 0.5 * u * (e - a + u * (2 * a - 5 * b + 4 * e - f + u * (3 * (b - e) + f - a)))
     }
   }
+  if (sv) { p.x.set(sv.x); p.y.set(sv.y); p.z.set(sv.z); p.off.set(sv.line) }
   for (let i = 0; i < n; i++) {
     const a = wrap(i - 1, n), b = wrap(i + 1, n)
     const dx = p.x[b] - p.x[a], dz = p.z[b] - p.z[a], l = Math.hypot(dx, dz) || 1

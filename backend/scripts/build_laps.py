@@ -171,6 +171,22 @@ def align(loc, P):
     return w, float(err)
 
 
+def settle(out, P):
+    """Position fixes arrive a little late, so the car slowed after each corner. Slide the lap until its slow points sit in the bends."""
+    lap, n = out["lap"], len(P)
+    t = np.roll(P, -1, 0) - np.roll(P, 1, 0)
+    q = P + np.stack([-t[:, 1], t[:, 0]], 1) / np.hypot(*t.T)[:, None] * np.array(out["line"])[:, None]
+    e = np.roll(q, -1, 0) - q
+    turn = np.angle(np.exp(1j * np.diff(np.r_[a := np.arctan2(e[:, 1], e[:, 0]), a[0]])))
+    bend = np.abs(gaussian_filter1d(turn, 2, mode="wrap"))
+    v, step = gaussian_filter1d(np.array(lap["v"], float), 3), out["length"] / n
+    at, w = (lap["start"] + np.array(lap["s"])) / step, np.arange(-20, 21)
+    off = [w[bend[(int(at[i]) + w) % n].argmax()] * step for i in range(12, len(v) - 12) if v[i] == v[i - 12:i + 13].min() and v[i] < 230]
+    move = float(np.clip(np.median(off), -90, 90)) if len(off) >= 4 else 0.0
+    lap["start"] = round((lap["start"] + move) % out["length"], 1)
+    return move
+
+
 def process(cid, street):
     P, length = centre(cid)
     half = 5.0 if street else 6.5
@@ -213,6 +229,7 @@ def process(cid, street):
         "s": s.round(1).tolist(), "v": (v * 3.6).round().astype(int).tolist(), "gear": hold(2).astype(int).tolist(),
         "thr": np.interp(t, car[:, 0], np.minimum(car[:, 3], 100)).round().astype(int).tolist(),
         "brk": (hold(4) > 0).astype(int).tolist(), "rpm": np.interp(t, car[:, 0], car[:, 5]).round().astype(int).tolist()}
+    settle(out, P)
     return out, f"{raw['year']} {raw['session']} {who.get('name_acronym')} {dur}, map fit {err:.1f} m, wheel distance {run[-1] / length:.3f} of map"
 
 

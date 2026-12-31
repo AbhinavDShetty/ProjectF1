@@ -73,6 +73,23 @@ lap data to track pages, model weights to predictions and links from replays.
 brakes are measured. The racing line, kerbs and run-off are calculated from the track map. Tracks without car data use the simulator in
 `frontend/src/lib/lap.ts`, a point-mass model fitted to real 2026 laps (typically within about 4%), and say so.
 
+Monza's road, kerbs, run-off, barriers and stands are measured (`frontend/public/survey`). `backend/scripts/survey_track.py` takes the
+measurements from a full-size reference track kept outside this repo (for Monza, one by Kunos and racinjoe013). Only numbers are saved,
+never its models or textures; `frontend/src/lib/surveyed.ts` builds the scene from them.
+
+### Full circuit and car models on your own computer
+
+Fly a lap can also show complete Assetto Corsa circuits and a complete car, if you have those mods. They contain other people's work and
+real logos, so they stay on your computer: the converted files go in `frontend/public/local`, which git ignores and a hosted copy never has.
+Unpack each mod into its own folder (folder names are in `LAYOUT` in `bring_track.py`), then:
+
+```powershell
+python backend/scripts/bring_track.py all <folder with the unpacked mods>
+python backend/scripts/bring_car.py <unpacked car folder>
+```
+
+Rebuild the site afterwards. Tracks without a converted model, and browsers that cannot read its pictures, use the drawn version.
+
 ## Refresh the bundled data
 
 ```powershell

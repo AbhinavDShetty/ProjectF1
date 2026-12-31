@@ -66,7 +66,7 @@ export default function LapHud({ world, tick, set, leave }: {
         <svg viewBox="0 0 1000 62" preserveAspectRatio="none" aria-hidden><path d={speeds.path} /><path className="b" d={speeds.brake} /></svg><i className="cur" />
         <input ref={bar} type="range" min={0} max={run.time} step={0.05} defaultValue={0} aria-label="Position in the lap" onChange={(e) => set({ clock: +e.target.value })} onPointerUp={(e) => e.currentTarget.blur()} />
       </div>
-      <p className="hnote">{real ? 'Speed, gears, throttle and brakes are measured. ' : ''}Racing line and kerbs are calculated from the track map. Line colours: <i className="p1" /> full throttle <i className="p2" /> part throttle <i className="p3" /> braking</p>
+      <p className="hnote">{real ? 'Speed, gears, throttle and brakes are measured. ' : ''}{world.exact ? 'The track, racing line and TV cameras come from your own track model. ' : world.measured ? 'So are the road, kerbs and stands. The racing line is calculated. ' : 'Racing line and kerbs are calculated from the track map. '}Line colours: <i className="p1" /> full throttle <i className="p2" /> part throttle <i className="p3" /> braking</p>
     </div>
   )
 }

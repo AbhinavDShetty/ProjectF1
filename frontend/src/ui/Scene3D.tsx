@@ -68,6 +68,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
 
 function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+  renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production'
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
@@ -78,7 +79,7 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   const scene = new THREE.Scene()
   scene.background = bg
   scene.fog = new THREE.Fog(bg, 11, 24)
-  const cam = new THREE.PerspectiveCamera(34, 1, 0.02, 60)
+  const cam = new THREE.PerspectiveCamera(34, 1, 0.25, 60)
   const k = W / s.size, N = s.grid
   const low = Math.min(...s.h)
   const Y = (dm: number) => ((dm - low) / 10) * k * LIFT
@@ -103,15 +104,28 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   const land = keep(new THREE.PlaneGeometry(W, W, N - 1, N - 1))
   land.rotateX(-Math.PI / 2)
   const lp = land.attributes.position
-  for (let i = 0; i < s.h.length; i++) lp.setY(i, Y(s.h[i]))
+  // The map sinks and flattens towards its faded rim, so nothing dark stands in front of the lit part.
+  const rim = (x: number, z: number) => { const e = (Math.abs(x) / 5) ** 3 + (Math.abs(z) / 5) ** 3; return THREE.MathUtils.smoothstep(Math.cbrt(e), 0.66, 0.93) }
+  const curve = new THREE.CatmullRomCurve3(s.track.map(([x, y, z]) => new THREE.Vector3(x * k, Y(y * 10 + low) + 0.028, z * k)), true)
+  const T = Math.min(2400, s.track.length * 3), path = curve.getPoints(T).slice(0, T)
+  const floor = Math.min(...path.map((p) => p.y)) - 0.05
+  const level = (y: number, x: number, z: number) => { const f = rim(x, z); return y > floor ? y + (floor - y) * f : y }
+  // Ground under the track stays below it, however coarse the height grid is.
+  const cell = W / (N - 1), under = new Float32Array(N * N).fill(Infinity)
+  for (const q of path) {
+    const gx = (q.x / W + 0.5) * (N - 1), gz = (q.z / W + 0.5) * (N - 1), reach = Math.max(1.5, 0.06 / cell + 1)
+    for (let a = Math.ceil(gz - reach); a <= gz + reach; a++) for (let b = Math.ceil(gx - reach); b <= gx + reach; b++) if (a >= 0 && b >= 0 && a < N && b < N) under[a * N + b] = Math.min(under[a * N + b], q.y - 0.03)
+  }
+  land.setAttribute('real', new THREE.Float32BufferAttribute(s.h.map(Y), 1)) // true height, for the height lines
+  for (let i = 0; i < s.h.length; i++) lp.setY(i, Math.min(level(Y(s.h[i]), lp.getX(i), lp.getZ(i)), under[i]))
   land.computeVertexNormals()
   const landMat = keep(new THREE.MeshLambertMaterial({ map: tex }))
   landMat.onBeforeCompile = (sh) => {
     // Thin height lines, like a survey map.
-    sh.vertexShader = 'varying float vH;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvH = position.y;')
+    sh.vertexShader = 'attribute float real; varying float vH;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvH = real;')
     sh.fragmentShader = 'varying float vH;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       { float q = vH / ${(5 * k * LIFT).toFixed(5)}; float w = fwidth(q); float l = 1. - smoothstep(0., 1.3, abs(fract(q - .5) - .5) / max(w, 1e-4));
-        diffuseColor.rgb += l * .055 * (1. - smoothstep(.25, .7, w)); }`)
+        diffuseColor.rgb += l * .055 * (1. - smoothstep(.12, .42, w)); }`)
   }
   const ground = new THREE.Mesh(land, landMat)
   ground.receiveShadow = true
@@ -125,7 +139,10 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
     const ring: THREE.Vector2[] = []
     for (let i = 2; i < b.length; i += 2) ring.push(new THREE.Vector2((b[i] / 2) * k, (b[i + 1] / 2) * k))
     if (THREE.ShapeUtils.area(ring) < 0) ring.reverse()
-    const y0 = Y(b[1] + low) - 0.02, y1 = Y(b[1] + low) + (b[0] / 2) * k * 1.35
+    const away = rim(ring[0].x, ring[0].y), foot0 = level(Y(b[1] + low), ring[0].x, ring[0].y)
+    if (away > 0.96) return
+    // A hair of difference in height keeps roofs of touching buildings from flickering.
+    const y0 = foot0 - 0.02, y1 = foot0 + (b[0] / 2) * k * 1.35 * (1 - away) + rand(n + 3) * 0.004
     const d = Math.min(1, Math.hypot(ring[0].x, ring[0].y) / 6.5) * 0.8 + rand(n) * 0.2
     const c = 0.34 + rand(n + 9) * 0.2
     ring.forEach((p, i) => {
@@ -166,7 +183,7 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   for (let n = 0; n < 26000 && spots.length < 5000; n++) {
     const u = rand(n * 2 + 1), v = rand(n * 2 + 2)
     const i = (Math.floor(v * pic.size) * pic.size + Math.floor(u * pic.size)) * 4
-    if (pic.raw[i] < 60 && pic.raw[i + 1] > 210) spots.push([(u - 0.5) * W, (v - 0.5) * W])
+    if (pic.raw[i] < 60 && pic.raw[i + 1] > 210 && rim((u - 0.5) * W, (v - 0.5) * W) < 0.9) spots.push([(u - 0.5) * W, (v - 0.5) * W])
   }
   if (spots.length) {
     const t = Math.max(0.028, 13 * k)
@@ -175,8 +192,8 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
     const wood = keep(new THREE.InstancedMesh(cone, keep(new THREE.MeshLambertMaterial({ color: '#ffffff' })), spots.length))
     const m = new THREE.Matrix4(), c = new THREE.Color()
     spots.forEach(([x, z], i) => {
-      const f = 0.7 + rand(i) * 0.7
-      m.makeScale(f, f, f).setPosition(x, hAt(x, z), z)
+      const f = (0.7 + rand(i) * 0.7) * (1 - rim(x, z) * 0.8)
+      m.makeScale(f, f, f).setPosition(x, level(hAt(x, z), x, z), z)
       wood.setMatrixAt(i, m)
       wood.setColorAt(i, c.setRGB(0.12 + rand(i + 5) * 0.05, 0.19 + rand(i + 7) * 0.07, 0.13))
     })
@@ -185,9 +202,6 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   }
 
   // ---- the track: red ribbon, pale edge, soft glow, and a light that laps it
-  const curve = new THREE.CatmullRomCurve3(s.track.map(([x, y, z]) => new THREE.Vector3(x * k, Y(y * 10 + low) + 0.028, z * k)), true)
-  const T = Math.min(2400, s.track.length * 3)
-  const path = curve.getPoints(T).slice(0, T)
   const draw = { value: still ? 2 : 0 }, lap = { value: 0 }
   const ribbon = (half: number, up: number, frag: string, blend = false, through = false) => {
     const p: number[] = [], uv: number[] = [], ix: number[] = []
@@ -205,6 +219,8 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
     g.setIndex(ix)
     const mat = keep(new THREE.ShaderMaterial({
       uniforms: { draw, lap }, side: THREE.DoubleSide, transparent: true, depthWrite: !blend && !through, depthTest: !through,
+      // Win against the ground right beneath, even seen from a low angle.
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12,
       // Keep the brighter of glow and ground, so overlaps in tight corners do not add up.
       ...(blend ? { blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor } : {}),
       vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
@@ -219,8 +235,9 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   ribbon(w * 3.2, 0.004, 'float e = 1. - abs(u.y - .5) * 2.; gl_FragColor = vec4(vec3(1., .13, .07) * e * e * (.55 + tail * .6), 1.);', true)
   // Where a building stands in the way, the track still shows through, dimmer.
   ribbon(w * 0.9, 0.006, 'gl_FragColor = vec4(1., .13, .07, .5);', false, true)
-  ribbon(w * 1.32, 0.008, 'gl_FragColor = vec4(.94, .93, .9, 1.);')
-  ribbon(w, 0.013, 'gl_FragColor = vec4(mix(vec3(1., .13, .07), vec3(1., .93, .85), clamp(max(tail, head), 0., 1.)), 1.);')
+  // One ribbon for line and edge, so the two can never fight for the same pixel.
+  ribbon(w * 1.32, 0.01, `float e = abs(u.y - .5) * 2., px = fwidth(e); float edge = smoothstep(.758 - px, .758 + px, e);
+    gl_FragColor = vec4(mix(mix(vec3(1., .13, .07), vec3(1., .93, .85), clamp(max(tail, head), 0., 1.)), vec3(.94, .93, .9), edge * (1. - smoothstep(.3, .9, px))), 1.);`)
 
   // ---- camera
   let mode: 'air' | 'lap' = 'air', turn = 0.7, tilt = 0.72, age = still ? 99 : 0, far = 13
@@ -255,7 +272,7 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   }
   /** The aerial model and the lap are separate scenes; only one is drawn. */
   const dress = (lap: boolean) => {
-    renderer.toneMapping = lap ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 0.78
+    renderer.toneMapping = lap ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = world?.exact ? 0.92 : 0.78
     renderer.shadowMap.autoUpdate = lap; renderer.shadowMap.needsUpdate = true
     size()
   }
@@ -335,10 +352,19 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
 
   return {
     async lap(id: string, file: LapFile, street: boolean, onTick: Tick) {
-      const { makeLapWorld } = await import('../lib/lapWorld')
-      if (!world) world = await makeLapWorld(id, s, pic.raw, file, street)
-      tick = onTick; mode = 'lap'; age = Math.max(age, INTRO); grow.value = 1.5; clock = 0; spin = 0; pace = 1; view = 'chase'; world.line.visible = true
+      if (!world) {
+        const { localModels, canRead } = await import('../lib/mod')
+        if (localModels().includes(id) && canRead()) world = await (await import('../lib/modWorld')).makeModWorld(id, file).catch((e) => { console.error(e); return null })
+        world ??= await (await import('../lib/lapWorld')).makeLapWorld(id, s, pic.raw, file, street)
+      }
+      tick = onTick; age = Math.max(age, INTRO); grow.value = 1.5; clock = 0; spin = 0; pace = 1; view = 'chase'; world.line.visible = true
       dress(true)
+      if (world.exact) { // have every shader and picture on the graphics card first, so nothing stutters in later
+        await renderer.compileAsync(world.group, lapCam)
+        const seen = new Set<THREE.Texture>()
+        world.group.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) for (const t of [...Object.values(m), ...((m.userData.pics as unknown[]) ?? [])]) if (t instanceof THREE.CompressedTexture && !seen.has(t)) { seen.add(t); renderer.initTexture(t) } })
+      }
+      mode = 'lap'
       return world
     },
     air() { if (mode === 'air') return; mode = 'air'; tick = null; dress(false) },
