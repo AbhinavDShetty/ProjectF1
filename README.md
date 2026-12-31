@@ -45,7 +45,7 @@ Tests: `cd backend; ..\.venv\Scripts\python -m pip install -r requirements-dev.t
 | 3D tracks | Buildings, roads, woods and water from [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), heights from Terrarium elevation tiles, track lines from [f1-circuits](https://github.com/bacinger/f1-circuits) (MIT) |
 | News | RSS from Formula1.com, Autosport, Motorsport.com and BBC Sport |
 | Historic driver and track photos | Wikimedia Commons, credited at `/credits`. The ones chosen by eye are listed in `backend/scripts/photo_picks.json` |
-| Car model | [F1 2026 concept](https://sketchfab.com/3d-models/ea3bde709b1e4dc9b0ec8557d106ed42) by Qvist_Designs, CC BY 4.0 (`frontend/public/world/car.glb`). Keep the credit on `/credits` |
+| Backup car, shown only if ours cannot load | [F1 2026 concept](https://sketchfab.com/3d-models/ea3bde709b1e4dc9b0ec8557d106ed42) by Qvist_Designs, CC BY 4.0 (`frontend/public/world/car.glb`). Keep the credit on `/credits` |
 | Sky, ground textures and trees in the lap view | [Poly Haven](https://polyhaven.com), CC0 (`frontend/public/world`) |
 | Current driver and car pictures | formula1.com |
 
@@ -64,31 +64,42 @@ track, reliability and experience, plus the grid once qualifying is done. Weight
 During a race, `backend/app/chances.py` turns gaps, laps left, stops and pre-race strength into win chances. It is fitted on every
 lap since 2023; `data/live_model.json` holds the weights and how it did on the newest season, which it had not seen.
 
-## Hardcore mode
+## Engineering pages and Fly a lap
 
-The switch in the navbar puts the engineering pages first: telemetry comparison, race pace, a car lab and a tech page. It also adds
-lap data to track pages, model weights to predictions and links from replays.
+Telemetry comparison, race pace, a car lab and a tech page sit under "Engineering" in the menu.
 
-**Fly a lap** uses the fastest lap OpenF1 has for the newest season at that track (`frontend/public/laps`). Speed, gears, throttle and
-brakes are measured. The racing line, kerbs and run-off are calculated from the track map. Tracks without car data use the simulator in
-`frontend/src/lib/lap.ts`, a point-mass model fitted to real 2026 laps (typically within about 4%), and say so.
+**Fly a lap** follows the car from a helicopter, with live traces, forces and estimates over the picture and a full study of the lap under it
+(`frontend/src/ui/LapStudy.tsx`). It uses the fastest lap OpenF1 has for the newest season at that track (`frontend/public/laps`). Speed, gears,
+throttle and brakes are measured. Tracks without car data use the simulator in `frontend/src/lib/lap.ts`, a point-mass model fitted to real
+2026 laps (typically within about 4%), and say so.
 
-Monza's road, kerbs, run-off, barriers and stands are measured (`frontend/public/survey`). `backend/scripts/survey_track.py` takes the
-measurements from a full-size reference track kept outside this repo (for Monza, one by Kunos and racinjoe013). Only numbers are saved,
-never its models or textures; `frontend/src/lib/surveyed.ts` builds the scene from them.
+The 24 circuits in `frontend/src/lib/measured.ts` are rebuilt from measurements. `backend/scripts/measure_tracks.py` drops rays on a full-size
+reference model, like a laser survey, and writes numbers to `frontend/public/survey/<id>.bin` (about 0.5 MB each): road width and height, every
+kerb with its profile and painted blocks, lines, run-off, barriers, fences, buildings, posts and trees. It copies no models or pictures. Very large words painted on run-off areas survive only as rough coloured shapes in the ground map.
+`frontend/src/lib/trackWorld.ts` draws the scene from those numbers with our own simple surfaces. Other tracks are drawn from the map
+(`frontend/src/lib/lapWorld.ts`).
 
-### Full circuit and car models on your own computer
+### The car
 
-Fly a lap can also show complete Assetto Corsa circuits and a complete car, if you have those mods. They contain other people's work and
-real logos, so they stay on your computer: the converted files go in `frontend/public/local`, which git ignores and a hosted copy never has.
-Unpack each mod into its own folder (folder names are in `LAYOUT` in `bring_track.py`), then:
+The car in Fly a lap and on the Tech page is our own model, in `frontend/public/car`: one download of about 5 MB in a lap and 7 MB on the
+Tech page, plus the livery being worn. After changing the model, rebuild it (the first step writes to `frontend/public/local`, which git ignores):
+
+```powershell
+python backend/scripts/bring_car.py <unpacked car folder>
+python backend/scripts/pack_car.py
+```
+
+### Reference circuits, on your own computer
+
+The reference circuits are Assetto Corsa mods by other people, so they stay in `frontend/public/local`. The site never loads them. They are only
+needed to measure a circuit again. Unpack each mod into its own folder (folder names are in `LAYOUT` in `bring_track.py`), then:
 
 ```powershell
 python backend/scripts/bring_track.py all <folder with the unpacked mods>
-python backend/scripts/bring_car.py <unpacked car folder>
+python backend/scripts/measure_tracks.py all          # or monza,suzuka: one to three minutes each
 ```
 
-Rebuild the site afterwards. Tracks without a converted model, and browsers that cannot read its pictures, use the drawn version.
+Rebuild the site afterwards.
 
 ## Refresh the bundled data
 

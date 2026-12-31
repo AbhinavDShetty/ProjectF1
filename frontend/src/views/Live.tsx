@@ -5,7 +5,6 @@ import Select from '../ui/Select'
 import { Bar, PageHead, Status } from '../ui/bits'
 import TrackMap from '../ui/TrackMap'
 import { Link } from '../ui/Link'
-import { usePro } from '../ui/pro'
 
 type Trail = { code: string; points: [number, number][] }[]
 type LiveInfo = { trail?: Trail; active: boolean; source: string | null; richFeed: boolean; data: Snap | null; next: { name: string; circuit: string; start: string } | null }
@@ -98,7 +97,7 @@ function Replay() {
   const list = useApi<{ key: number; name: string; country: string; date: string }[]>('/replays')
   const [key, setKey] = useState<number | null>(null)
   const id = key ?? list.data?.[0]?.key ?? null
-  const { pro } = usePro(), picked = list.data?.find((r) => r.key === id)
+  const picked = list.data?.find((r) => r.key === id)
   const race = useRef(id)
   race.current = id
   const meta = useApi<Meta>(id ? `/replays/${id}` : null)
@@ -155,7 +154,7 @@ function Replay() {
           </label>
         </>}
       </div>
-      {pro && picked && <p className="golinks"><Link href={`/strategy?y=${picked.date.slice(0, 4)}&s=${id}`}>Race pace for this race</Link><Link href={`/telemetry?y=${picked.date.slice(0, 4)}&s=${id}`}>Telemetry for this race</Link></p>}
+      {picked && <p className="golinks"><Link href={`/strategy?y=${picked.date.slice(0, 4)}&s=${id}`}>Race pace for this race</Link><Link href={`/telemetry?y=${picked.date.slice(0, 4)}&s=${id}`}>Telemetry for this race</Link></p>}
       {err && <p className="status" role="alert">{err}</p>}
       {m && snap ? <Board s={snap} trace={m.trace} speed={play ? speed : 0} trail={trail.data} />
         : <Status error={meta.error} what="the race. The first time takes about 20 seconds" />}

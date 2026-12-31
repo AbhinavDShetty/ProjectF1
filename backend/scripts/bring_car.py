@@ -1,9 +1,8 @@
-"""Turn a car model you own into a fast local copy for "Fly a lap".
+"""Turn a car model you own into a full-size working copy. pack_car.py then makes the light one the site uses.
 
     python backend/scripts/bring_car.py "E:/mods/content/cars/mercedes_w17"
 
-Writes frontend/public/local/car/, which git ignores. For this computer only, like the tracks in
-bring_track.py: the model, liveries and logos belong to their makers.
+Writes frontend/public/local/car/, which git ignores.
 """
 import json
 import re

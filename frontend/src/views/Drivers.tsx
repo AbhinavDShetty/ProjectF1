@@ -8,6 +8,12 @@ import { Count, Credit, DriverCard, Letters, Flag, Img, Initials, PageHead, Stat
 
 const PAGE = 48
 
+/** Current drivers belong to one team. Everyone else counts for every team they raced for. */
+const teamsOf = (d: Driver, now: boolean) => (now ? (d.team ? [d.team.name] : []) : d.teams)
+
+/** Drivers we have no photo of stay out of the browsing lists. Searching finds them like anyone else. */
+const seen = (d: Driver) => !!(d.photo || d.cutout)
+
 export function Drivers() {
   const { data, error } = useApi<Driver[]>('/drivers')
   const [tab, setTab] = useState<'current' | 'champions' | 'winners' | 'past'>('current')
@@ -20,9 +26,10 @@ export function Drivers() {
     const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     const s = plain(q.trim())
     return (data ?? []).filter((d) => {
-      if (team && d.team?.name !== team) return false
+      if (team && !teamsOf(d, tab === 'current' && !s).includes(team)) return false
       if (land && d.nationality !== land) return false
-      if (s) return plain(d.name + ' ' + d.country).includes(s)
+      if (s) return plain([d.name, d.country, d.nationality, ...d.teams].join(' ')).includes(s)
+      if (!seen(d)) return false
       if (tab === 'current') return d.current
       if (tab === 'champions' && !d.titles) return false
       if (tab === 'winners' && !d.wins) return false
@@ -32,16 +39,16 @@ export function Drivers() {
       : tab === 'current' && !s ? (a.team?.name ?? '').localeCompare(b.team?.name ?? '')
       : b.titles - a.titles || b.wins - a.wins || b.podiums - a.podiums || b.starts - a.starts)
   }, [data, tab, q, decade, team, land, sort])
-  const pool = (data ?? []).filter((d) => (tab === 'current' ? d.current : tab === 'champions' ? d.titles > 0 : tab === 'winners' ? d.wins > 0 : !d.current))
-  const tally = (f: (d: Driver) => string | undefined) => {
+  const pool = (data ?? []).filter((d) => (q ? true : seen(d)) && (tab === 'current' ? d.current : tab === 'champions' ? d.titles > 0 : tab === 'winners' ? d.wins > 0 : !d.current))
+  const tally = (f: (d: Driver) => string[]) => {
     const m = new Map<string, number>()
-    pool.forEach((d) => { const k = f(d); if (k) m.set(k, (m.get(k) ?? 0) + 1) })
+    pool.forEach((d) => { for (const k of f(d)) m.set(k, (m.get(k) ?? 0) + 1) })
     return [{ value: '', label: 'Any' }, ...[...m].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => ({ value: k, label: k, hint: String(v) }))]
   }
   const filtered = !!(team || land || decade || q || sort !== 'best')
   const clear = () => { setTeam(''); setLand(''); setDecade(0); setQ(''); setSort('best'); setN(PAGE) }
   const go = (t: typeof tab) => { setTab(t); setQ(''); setTeam(''); setLand(''); setDecade(0); setN(PAGE) }
-  const count = (f: (d: Driver) => boolean) => data?.filter(f).length ?? 0
+  const count = (f: (d: Driver) => boolean) => data?.filter((d) => seen(d) && f(d)).length ?? 0
   return (
     <>
       <PageHead title="Drivers">
@@ -53,16 +60,16 @@ export function Drivers() {
             <button aria-pressed={!q && tab === 'winners'} onClick={() => go('winners')}>Race winners ({count((d) => d.wins > 0)})</button>
             <button aria-pressed={!q && tab === 'past'} onClick={() => go('past')}>All past ({count((d) => !d.current)})</button>
           </div>
-          <Select label="Team" value={team} onChange={(v) => { setTeam(v); setN(PAGE) }} options={tally((d) => d.team?.name)} />
-          <Select label="Nationality" value={land} onChange={(v) => { setLand(v); setN(PAGE) }} options={tally((d) => d.nationality)} />
+          <Select label="Team" value={team} onChange={(v) => { setTeam(v); setN(PAGE) }} options={tally((d) => teamsOf(d, tab === 'current'))} />
+          <Select label="Nationality" value={land} onChange={(v) => { setLand(v); setN(PAGE) }} options={tally((d) => [d.nationality])} />
           {tab !== 'current' && <Select label="Era" value={decade} onChange={(v) => { setDecade(v); setN(PAGE) }} options={[{ value: 0, label: 'Any' }, ...[1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020].map((d) => ({ value: d, label: `${d}s` }))]} />}
           <Select label="Sort by" value={sort} onChange={(v) => { setSort(v); setN(PAGE) }} options={[{ value: 'best', label: tab === 'current' ? 'Team' : 'Most successful' }, { value: 'name', label: 'Surname' }, { value: 'starts', label: 'Most starts' }, { value: 'young', label: 'Youngest' }, { value: 'recent', label: 'Latest to race' }]} />
-          <label>Search <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setN(PAGE) }} placeholder="Senna, Finland…" /></label>
+          <label>Search <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setN(PAGE) }} placeholder="Senna, Finland, Lotus…" /></label>
         </div>
-        {data && <p className="tally" role="status">{list.length} {list.length === 1 ? 'driver' : 'drivers'}{filtered && <button className="mini" onClick={clear}>Clear filters</button>}</p>}
+        {data && <p className="tally" role="status">{list.length} {list.length === 1 ? 'driver' : 'drivers'}{filtered && <button className="mini" onClick={clear}>Clear filters</button>}{!q && tab !== 'current' && <span>Search also finds {data.filter((d) => !seen(d)).length} drivers without a photo.</span>}</p>}
       </PageHead>
       <div className="wrap">
-        {!data ? <Status error={error} what="drivers" /> : !list.length ? <p className="status">No driver matches those filters.</p> : <>
+        {!data ? <Status error={error} what="drivers" /> : !list.length ? <p className="status">No driver matches those filters.{!q && ' Drivers without a photo only show up in search.'}</p> : <>
           <div className="dgrid">{list.slice(0, n).map((d) => <DriverCard key={d.id} d={d} />)}</div>
           {list.length > n && <button className="slant wide-btn" onClick={() => setN(n + PAGE)}>Show more ({list.length - n} left)</button>}
         </>}

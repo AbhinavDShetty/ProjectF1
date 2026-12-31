@@ -1,9 +1,9 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { MutableRefObject, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { LapFile } from '../lib/lap'
-import type { LapWorld, View } from '../lib/lapWorld'
-import LapHud, { Tick } from './LapHud'
+import type { LapWorld } from '../lib/lapWorld'
+import LapHud, { LapControl, Ticks } from './LapHud'
 
 type Data = {
   size: number; grid: number; h: number[]; water: number | null
@@ -66,10 +66,15 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
 #endif`
 
+/** Phones and small tablets: fewer trees, smaller shadows, fewer pixels. */
+const isLite = () => Math.min(screen.width, screen.height) < 820 || (navigator.hardwareConcurrency || 8) <= 4
+
 function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
+  const lite = isLite()
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production'
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75))
+  const sharp = Math.min(devicePixelRatio, lite ? 1.5 : 1.75)
+  renderer.setPixelRatio(sharp)
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.shadowMap.autoUpdate = false
@@ -90,7 +95,7 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   const sun = new THREE.DirectionalLight('#fff1dc', 2.5)
   sun.position.set(-7, 7.5, -4)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.mapSize.setScalar(lite ? 1024 : 2048)
   Object.assign(sun.shadow.camera, { left: -7.5, right: 7.5, top: 7.5, bottom: -7.5, near: 1, far: 24 })
   sun.shadow.bias = -0.0006
   scene.add(sun, sun.target)
@@ -180,7 +185,7 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
     return Y((s.h[i * N + j] * (1 - u) + s.h[i * N + j + 1] * u) * (1 - v) + (s.h[(i + 1) * N + j] * (1 - u) + s.h[(i + 1) * N + j + 1] * u) * v)
   }
   const spots: [number, number][] = []
-  for (let n = 0; n < 26000 && spots.length < 5000; n++) {
+  for (let n = 0; n < 26000 && spots.length < (lite ? 2000 : 5000); n++) {
     const u = rand(n * 2 + 1), v = rand(n * 2 + 2)
     const i = (Math.floor(v * pic.size) * pic.size + Math.floor(u * pic.size)) * 4
     if (pic.raw[i] < 60 && pic.raw[i + 1] > 210 && rim((u - 0.5) * W, (v - 0.5) * W) < 0.9) spots.push([(u - 0.5) * W, (v - 0.5) * W])
@@ -260,19 +265,28 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   const INTRO = 5.2
 
   // ---- the detailed lap
-  let world: LapWorld | null = null, clock = 0, pace = 1, view: View = 'chase', spin = 0, tick: Tick | null = null
-  const lapCam = new THREE.PerspectiveCamera(50, 1, 0.3, 9000)
+  let world: LapWorld | null = null, clock = 0, pace = 1, spin = 0, ticks: Ticks | null = null, stale = 0
+  // The helicopter never comes closer than about 100 m, so a far near-plane keeps depth precise and lines from flickering.
+  const lapCam = new THREE.PerspectiveCamera(14, 1, 12, 9000)
   const drive = (dt: number) => {
     if (!world) return
-    const T0 = world.run.time
     clock += dt * pace
-    if (clock > T0) clock %= T0
-    const r = world.update(clock, dt * pace, view, spin, lapCam, el.clientWidth > 700)
-    tick?.(clock, r)
+    if (clock > world.run.time) clock %= world.run.time
+    const r = world.update(clock, dt * pace, spin, lapCam, el.clientWidth > 700)
+    ticks?.forEach((f) => f(clock, r))
+  }
+  /** Lower the resolution a step when frames keep coming late, so motion stays smooth on slower machines. */
+  let late = 0, frames = 0, scale = 1
+  const pacing = (dt: number) => {
+    if (dt > 0.2) return
+    frames++; if (dt > 0.024) late++
+    if (frames < 60) return
+    if (late > 30 && scale > 0.55) { scale *= 0.84; renderer.setPixelRatio(sharp * scale) }
+    frames = late = 0
   }
   /** The aerial model and the lap are separate scenes; only one is drawn. */
   const dress = (lap: boolean) => {
-    renderer.toneMapping = lap ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = world?.exact ? 0.92 : 0.78
+    renderer.toneMapping = lap ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 0.84
     renderer.shadowMap.autoUpdate = lap; renderer.shadowMap.needsUpdate = true
     size()
   }
@@ -285,7 +299,9 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
       if (age < 3.4) renderer.shadowMap.needsUpdate = true
     }
     if (mode === 'lap') {
-      drive(dt)
+      // Paused with nothing being moved: keep the picture that is already there.
+      if (!pace && !drag && stale <= 0) return
+      stale--; drive(dt)
       if (world) renderer.render(world.group, lapCam)
       return
     } else {
@@ -309,8 +325,9 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   let raf = 0, last = 0, visible = true
   const loop = (t: number) => {
     if (!visible) return
-    frame(Math.min(0.05, (t - last) / 1000)); last = t
-    raf = requestAnimationFrame(loop)
+    raf = requestAnimationFrame(loop) // asked for first, so one bad frame can never stop the film
+    const dt = (t - last) / 1000; last = t
+    frame(Math.min(0.05, dt)); if (mode === 'lap' && pace) pacing(dt)
   }
   const down = (e: PointerEvent) => { if (mode === 'lap') { drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId) } else { drag = { x: e.clientX, y: e.clientY }; age = Math.max(age, INTRO); renderer.domElement.setPointerCapture(e.pointerId) } }
   const move = (e: PointerEvent) => {
@@ -321,7 +338,7 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
     drag = { x: e.clientX, y: e.clientY }
     if (still) frame(0)
   }
-  const up = () => { drag = null; if (Math.abs(spin) < 0.12) spin = 0 }
+  const up = () => { drag = null; stale = 3 }
   const cv = renderer.domElement
   cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move)
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up)
@@ -329,10 +346,10 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   const size = () => {
     const { clientWidth: a, clientHeight: b } = el
     if (!a || !b) return
-    renderer.setSize(a, b)
+    renderer.setSize(a, b); stale = 3
     cam.aspect = lapCam.aspect = a / b
     // On phones the controls fill the lower half, so lift the lap picture above them.
-    if (a > 860) lapCam.clearViewOffset(); else lapCam.setViewOffset(a, b, 0, b * 0.2, a, b)
+    if (a > 860) lapCam.clearViewOffset(); else lapCam.setViewOffset(a, b, 0, b * 0.12, a, b)
     far = Math.max(11.5, 15.5 / cam.aspect)
     if (mode === 'air') { (scene.fog as THREE.Fog).near = far + 1; (scene.fog as THREE.Fog).far = far + 14 }
     // Leave room for the title: move the picture right on wide screens, up on phones.
@@ -351,26 +368,27 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   seen.observe(el)
 
   return {
-    async lap(id: string, file: LapFile, street: boolean, onTick: Tick) {
+    async lap(id: string, file: LapFile, street: boolean, on: Ticks) {
       if (!world) {
-        const { localModels, canRead } = await import('../lib/mod')
-        if (localModels().includes(id) && canRead()) world = await (await import('../lib/modWorld')).makeModWorld(id, file).catch((e) => { console.error(e); return null })
-        world ??= await (await import('../lib/lapWorld')).makeLapWorld(id, s, pic.raw, file, street)
+        const { measured } = await import('../lib/measured')
+        if (measured.has(id)) world = await (await import('../lib/trackWorld')).makeTrackWorld(id, file, street, lite).catch((e) => { console.error(e); return null })
+        world ??= await (await import('../lib/lapWorld')).makeLapWorld(id, s, pic.raw, file, street, lite)
       }
-      tick = onTick; age = Math.max(age, INTRO); grow.value = 1.5; clock = 0; spin = 0; pace = 1; view = 'chase'; world.line.visible = true
+      ticks = on; age = Math.max(age, INTRO); grow.value = 1.5; clock = 0; spin = 0; pace = 1; world.line.visible = true
       dress(true)
-      if (world.exact) { // have every shader and picture on the graphics card first, so nothing stutters in later
-        await renderer.compileAsync(world.group, lapCam)
+      // Have every shader and picture on the graphics card first, so nothing stutters in later.
+      await renderer.compileAsync(world.group, lapCam)
+      {
         const seen = new Set<THREE.Texture>()
-        world.group.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) for (const t of [...Object.values(m), ...((m.userData.pics as unknown[]) ?? [])]) if (t instanceof THREE.CompressedTexture && !seen.has(t)) { seen.add(t); renderer.initTexture(t) } })
+        world.group.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) for (const t of [...Object.values(m), ...((m.userData.pics as unknown[]) ?? [])]) if (t instanceof THREE.Texture && t.image && !seen.has(t)) { seen.add(t); renderer.initTexture(t) } })
       }
       mode = 'lap'
       return world
     },
-    air() { if (mode === 'air') return; mode = 'air'; tick = null; dress(false) },
-    set(o: { pace?: number; view?: View; clock?: number; line?: boolean }) {
+    air() { if (mode === 'air') return; mode = 'air'; ticks = null; if (scale < 1) { scale = 1; renderer.setPixelRatio(sharp) } dress(false) },
+    set(o: LapControl) {
+      stale = 3
       if (o.pace != null) pace = o.pace
-      if (o.view) { view = o.view; spin = 0 }
       if (o.clock != null) clock = o.clock
       if (o.line != null && world) world.line.visible = o.line
     },
@@ -383,17 +401,20 @@ function make(el: HTMLElement, s: Data, img: HTMLImageElement, still: boolean) {
   }
 }
 
-/** A circuit and the real place around it, as an animated aerial model with a drivable-looking fastest lap. */
-export default function Scene3D({ id, label, street, onFail }: { id: string; label: string; street: boolean; onFail: () => void }) {
+export type LapLink = { world: LapWorld; ticks: MutableRefObject<Ticks>; set: (o: LapControl) => void }
+
+/** A circuit and the real place around it, as an animated aerial model, and a lap filmed from a helicopter. */
+export default function Scene3D({ id, label, street, onFail, onLap }: { id: string; label: string; street: boolean; onFail: () => void; onLap?: (l: LapLink | null) => void }) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<ReturnType<typeof make> | null>(null)
   const [ready, setReady] = useState(false)
   const [world, setWorld] = useState<LapWorld | null>(null)
   const [busy, setBusy] = useState(false), [err, setErr] = useState('')
   const [still, setStill] = useState(false)
-  const tick = useRef<Tick>(() => {})
-  const fail = useRef(onFail)
-  fail.current = onFail
+  const ticks = useRef<Ticks>(new Set())
+  const fail = useRef(onFail), tell = useRef(onLap)
+  fail.current = onFail; tell.current = onLap
+  const set = useRef((o: LapControl) => api.current?.set(o)).current
 
   useEffect(() => {
     let on = true
@@ -408,9 +429,17 @@ export default function Scene3D({ id, label, street, onFail }: { id: string; lab
       api.current = make(host.current, s, img, calm)
       setReady(true)
     }).catch(() => on && fail.current())
-    return () => { on = false; api.current?.stop(); api.current = null }
+    return () => { on = false; api.current?.stop(); api.current = null; tell.current?.(null) }
   }, [id])
 
+  /** Start the downloads as soon as someone reaches for the button. */
+  const warm = useRef('')
+  const early = () => {
+    if (warm.current === id) return
+    warm.current = id
+    void import('../lib/lapWorld'); void fetch(`/laps/${id}.json`)
+    for (const f of ['car.glb', 'sky.hdr', 'sky.webp']) void fetch('/world/' + f)
+  }
   const fly = async () => {
     const a = api.current
     if (!a || busy) return
@@ -418,21 +447,23 @@ export default function Scene3D({ id, label, street, onFail }: { id: string; lab
     try {
       const r = await fetch(`/laps/${id}.json`)
       if (!r.ok) throw new Error()
-      const w = await a.lap(id, await r.json(), street, (t, x) => tick.current(t, x))
-      if (api.current === a) setWorld(w)
-    } catch { setErr('The lap could not be loaded. Try again.') }
+      const w = await a.lap(id, await r.json(), street, ticks.current)
+      if (api.current === a) { setWorld(w); onLap?.({ world: w, ticks, set }) }
+    } catch (e) { console.error(e); setErr('The lap could not be loaded. Try again.') }
     setBusy(false)
   }
+  // Links that end in #fly start the lap straight away.
+  useEffect(() => { if (ready && !still && location.hash === '#fly') { history.replaceState(history.state, '', location.pathname + location.search); void fly() } }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className={'scene' + (ready ? ' ready' : '') + (world ? ' lapping' : '')}>
-      <div className="view" ref={host} role="img" aria-label={world ? `A Formula 1 car driving a lap of ${label}` : `Aerial 3D model of ${label} and its surroundings`} />
+      <div className="view" ref={host} role="img" aria-label={world ? `A Formula 1 car driving a lap of ${label}, filmed from a helicopter` : `Aerial 3D model of ${label} and its surroundings`} />
       {ready && !still && !world && (
         <div className="cams">
           {err && <p role="alert">{err}</p>}
-          <button className="slant" onClick={fly} disabled={busy}>{busy ? 'Building the track…' : 'Fly a lap'}</button>
+          <button className="slant" onClick={fly} onPointerEnter={early} onFocus={early} disabled={busy}>{busy ? 'Building the track…' : 'Fly a lap'}</button>
         </div>
       )}
-      {world && <LapHud world={world} tick={tick} set={(o) => api.current?.set(o)} leave={() => { api.current?.air(); setWorld(null) }} />}
+      {world && <LapHud world={world} ticks={ticks} set={set} leave={() => { api.current?.air(); setWorld(null); onLap?.(null) }} />}
       <a className="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
     </div>
   )

@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { buildCar, F1Car, TEAMS } from '../lib/car'
+import { buildCar, F1Car } from '../lib/car'
+import { buildModCar, LIVERIES, Who } from '../lib/modCar'
 import Select from './Select'
 
 /** Camera places for each part: [angle, height, distance], then the point looked at. */
@@ -19,8 +20,8 @@ const PARTS: [string, [number, number, number], [number, number, number], string
 
 export default function CarView() {
   const host = useRef<HTMLDivElement>(null), want = useRef(0), [part, setPart] = useState(0), [wings, setWings] = useState(false), open = useRef(false)
-  const [team, setTeam] = useState('Ferrari'), [state, setState] = useState('Loading the car'), paintJob = useRef((_: string) => {})
-  useEffect(() => { paintJob.current(team) }, [team])
+  const [who, setWho] = useState<Who>('russell'), [livery, setLivery] = useState('01'), [state, setState] = useState('Loading the car'), paintJob = useRef((_w: Who, _l: string) => {})
+  useEffect(() => { paintJob.current(who, livery) }, [who, livery])
   const wake = useRef(() => {})
   want.current = part; open.current = wings
   useEffect(() => { wake.current() }, [part, wings])
@@ -32,11 +33,12 @@ export default function CarView() {
     const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60), pm = new THREE.PMREMGenerator(r), env = pm.fromScene(new RoomEnvironment(), 0.04)
     sc.environment = env.texture; sc.environmentIntensity = 0.55; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.85
     let m: F1Car | null = null, turn = 0, gone = false
-    paintJob.current = (t) => {
+    const large = innerWidth > 960 && !matchMedia('(pointer: coarse)').matches
+    paintJob.current = (w, l) => {
       const mine = ++turn
-      buildCar(t, '#ff3120', 'SOFT', 26).then((c) => { if (gone || mine !== turn) return c.dispose(); if (m) { sc.remove(m.car); m.dispose() } m = c; sc.add(c.car); setState(''); if (calm) paint(performance.now()) }, () => { if (!gone) setState('The car model did not load. Reload the page to try again.') })
+      buildModCar(w, l, 'SOFT', large).catch((e) => { console.error(e); return buildCar('Mercedes', '#aeb4b8', 'SOFT', w === 'russell' ? 63 : 12) }).then((c) => { if (gone || mine !== turn) return c.dispose(); if (m) { sc.remove(m.car); m.dispose() } m = c; sc.add(c.car); setState(''); if (calm) paint(performance.now()) }, () => { if (!gone) setState('The car model did not load. Reload the page to try again.') })
     }
-    paintJob.current('Ferrari')
+    paintJob.current('russell', '01')
     const sun = new THREE.DirectionalLight('#fff4e6', 2.6); sun.position.set(3, 7, 4); sun.castShadow = true; Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 }); sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0008
     const g = new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), gm = new THREE.ShadowMaterial({ opacity: 0.6 }), floor = new THREE.Mesh(g, gm); floor.receiveShadow = true
     const grid = new THREE.GridHelper(20, 40, '#4a2a25', '#2a2b2b'); grid.position.y = -0.003
@@ -67,7 +69,8 @@ export default function CarView() {
       <div>
         <div className="tabs" role="group" aria-label="Part of the car">{PARTS.map(([n], i) => <button key={n} aria-pressed={i === part} onClick={() => setPart(i)}>{n}</button>)}</div>
         <p aria-live="polite">{PARTS[part][3]}</p>
-        <Select label="Paint" value={team} options={TEAMS.map((t) => ({ value: t, label: t }))} onChange={setTeam} />
+        <Select label="Driver" value={who} options={[{ value: 'russell', label: 'George Russell' }, { value: 'antonelli', label: 'Kimi Antonelli' }]} onChange={setWho} />
+        <Select label="Livery" value={livery} options={LIVERIES.map(([v, , label]) => ({ value: v, label }))} onChange={setLivery} />
         <button className="mini" aria-pressed={wings} onClick={() => setWings(!wings)}>{wings ? 'Close the wings' : 'Open the wings'}</button>
       </div>
     </div>

@@ -5,7 +5,6 @@ import { Link } from '../ui/Link'
 import { Circuit, day, lapTime, ordinal, pct, Photo, Race, useApi } from '../api'
 import Select from '../ui/Select'
 import Plot, { Series } from '../ui/Plot'
-import { usePro } from '../ui/pro'
 import { LapFile } from '../lib/lap'
 import { read } from '../lib/tel'
 import { usePrints } from './Tech'
@@ -98,6 +97,9 @@ export function Calendar() {
   )
 }
 
+const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+/** Every track with a photo. Past ones without a photo only show up when searched for. */
 export function Tracks() {
   const { data, error } = useApi<Circuit[]>('/circuits')
   const [tab, setTab] = useState<'current' | 'past'>('current')
@@ -107,13 +109,13 @@ export function Tracks() {
   const [sort, setSort] = useState<'races' | 'name' | 'length' | 'new'>('races')
   const { data: next, error: noNext } = useApi<Race>('/next-race')
   const list = useMemo(() => (data ?? [])
-    .filter((c) => (q ? true : c.current === (tab === 'current')))
+    .filter((c) => (q.trim() ? true : (c.photo || c.current) && c.current === (tab === 'current')))
     .filter((c) => !land || c.country === land)
-    .filter((c) => (c.name + c.fullName + c.place + c.country).toLowerCase().includes(q.trim().toLowerCase()))
+    .filter((c) => plain([c.name, c.fullName, c.place, c.country].join(' ')).includes(plain(q.trim())))
     .sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name) : sort === 'length' ? b.length - a.length : sort === 'new' ? (b.first ?? 9999) - (a.first ?? 9999) : b.races - a.races)), [data, tab, q, land, sort])
-  const lands = [...new Set((data ?? []).filter((x) => x.current === (tab === 'current')).map((x) => x.country))].sort()
+  const lands = [...new Set((data ?? []).filter((x) => x.current === (tab === 'current') && (x.photo || x.current)).map((x) => x.country))].sort()
   const c = list.find((x) => x.id === hot) ?? list.find((x) => x.id === next?.circuit.id) ?? list[0]
-  const n = data?.filter((x) => x.current).length ?? 0
+  const n = data?.filter((x) => x.current).length ?? 0, past = data?.filter((x) => !x.current && x.photo).length ?? 0
   return (
     <>
       {c && (next || noNext) && <div className="wrap"><TrackPanel c={c} list={list} onPick={(i) => setHot(list[i].id)} lead open /></div>}
@@ -122,7 +124,7 @@ export function Tracks() {
         <div className="controls">
           <div className="tabs" role="group" aria-label="Which tracks">
             <button aria-pressed={!q && tab === 'current'} onClick={() => { setTab('current'); setQ(''); setLand('') }}>Current ({n})</button>
-            <button aria-pressed={!q && tab === 'past'} onClick={() => { setTab('past'); setQ(''); setLand('') }}>Past ({(data?.length ?? 0) - n})</button>
+            <button aria-pressed={!q && tab === 'past'} onClick={() => { setTab('past'); setQ(''); setLand('') }}>Past ({past})</button>
           </div>
           <Select label="Country" value={land} onChange={setLand} options={[{ value: '', label: 'Any' }, ...lands.map((l) => ({ value: l, label: l }))]} />
           <Select label="Sort by" value={sort} onChange={setSort} options={[{ value: 'races', label: 'Most races' }, { value: 'name', label: 'Name' }, { value: 'length', label: 'Longest lap' }, { value: 'new', label: 'Newest' }]} />
@@ -167,13 +169,14 @@ const sizes = (p: Shot) => (p.src.includes('/1280px-') ? [500, 960, 1280].map((w
 function Gallery({ shots, name }: { shots: Shot[]; name: string }) {
   const [at, setAt] = useState<number | null>(null), box = useRef<HTMLDialogElement>(null)
   useEffect(() => { if (at != null && !box.current?.open) box.current?.showModal() }, [at])
+  const [gone, setGone] = useState<string[]>([]) // photos that no longer load
   const go = (d: number) => setAt((i) => ((i ?? 0) + d + shots.length) % shots.length), p = at == null ? null : shots[at]
   const alt = (x: Shot, i: number) => `${name}${x.year ? ` in ${x.year}` : ''}, photo ${i + 1} of ${shots.length}`
   return (
     <section className="band" id="photos">
       <h2>Photos</h2>
-      <ul className={'shots n' + Math.min(7, shots.length)}>{shots.map((x, i) => (
-        <li key={x.page}><button onClick={() => setAt(i)} aria-label={`Enlarge: ${alt(x, i)}`}><img src={x.src} srcSet={sizes(x)} sizes={i ? '(max-width: 720px) 50vw, 33vw' : '100vw'} alt={alt(x, i)} width={x.w} height={x.h} loading="lazy" /></button><p>{x.year ? <b>{x.year}</b> : null}<Credit p={x} /></p></li>
+      <ul className={'shots n' + Math.min(7, shots.length)}>{shots.map((x, i) => gone.includes(x.src) ? null : (
+        <li key={x.page}><button onClick={() => setAt(i)} aria-label={`Enlarge: ${alt(x, i)}`}><img src={x.src} srcSet={sizes(x)} sizes={i ? '(max-width: 720px) 50vw, 33vw' : '100vw'} alt={alt(x, i)} width={x.w} height={x.h} loading="lazy" onError={() => setGone((g) => [...g, x.src])} /></button><p>{x.year ? <b>{x.year}</b> : null}<Credit p={x} /></p></li>
       ))}</ul>
       <dialog ref={box} className="viewer" aria-label={`${name} photos`} onClose={() => setAt(null)} onClick={(e) => { if (e.target === box.current) box.current?.close() }}
         onKeyDown={(e) => { if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1) }}>
@@ -185,7 +188,7 @@ function Gallery({ shots, name }: { shots: Shot[]; name: string }) {
 
 const Kings = ({ title, list, to }: { title: string; list: Best[]; to?: string }) => <div><h2>{title}</h2><ol className="kings">{list.map((k) => <li key={k.id}>{to ? <Link href={to + k.id}>{k.name}</Link> : <span>{k.name}</span>}<b>{k.n}</b></li>)}</ol></div>
 
-/** Hardcore mode: the measured lap behind the 3D view, and how the track ranks. */
+/** The measured lap behind the 3D view, and how the track ranks. */
 function LapData({ id }: { id: string }) {
   const [lap, setLap] = useState<LapFile['lap']>(null), [cur, setCur] = useState<number | null>(null), all = usePrints().data
   useEffect(() => { let on = true; setLap(null); fetch(`/laps/${id}.json`).then((r) => r.json()).then((d: LapFile) => on && setLap(d.lap), () => {}); return () => { on = false } }, [id])
@@ -207,7 +210,7 @@ function LapData({ id }: { id: string }) {
       <Plot {...p} title="Speed, km/h" series={one(lap.v)} y={[40, 360]} height={230} tip={tip(lap.v)} />
       <Plot {...p} title="Throttle, %" series={one(lap.thr)} y={[0, 100]} height={90} yTicks={2} tip={tip(lap.thr, '%')} />
       <Plot {...p} title="Gear" series={one(lap.gear)} y={[1, 8]} height={110} yTicks={7} step fmtX={(v) => v + ' m'} tip={tip(lap.gear, '', true)} />
-      <p><Link className="slant" href="/car-lab">Try a different car</Link></p>
+      <p><Link className="slant" href={`/car-lab?track=${id}`}>Try a different car</Link></p>
     </section>
   )
 }
@@ -224,7 +227,6 @@ export function TrackPage() {
   const { data: c, error } = useApi<Detail>(`/circuits/${id}`)
   const [all, setAll] = useState(false)
   useTitle(c?.name ?? 'Track')
-  const { pro } = usePro()
   const climb = useClimb(c?.id)
   if (!c) return <div className="pagehead"><Status error={error} what="this track" /></div>
   const kind = { RACE: 'Permanent circuit', STREET: 'Street circuit', ROAD: 'Public roads' }[c.type] ?? c.type, old = c.layouts.length > 1
@@ -238,7 +240,7 @@ export function TrackPage() {
       <section className="chalk"><dl className="wrap statline">{nums.map(([k, v, d, u]) => <div key={k}><dt>{k}</dt><dd>{d ? v.toFixed(d) : <Count to={Math.round(v)} />}{u && <i>{u}</i>}</dd></div>)}</dl></section>
       <div className="wrap band">
         {c.gallery.length > 0 ? <Gallery shots={c.gallery} name={c.fullName} />
-          : c.photo && <figure className="tphoto band"><img src={c.photo.src} alt={c.fullName} loading="lazy" /><figcaption><b>{c.fullName}</b><Credit p={c.photo} /></figcaption></figure>}
+          : c.photo && <figure className="tphoto band"><Img src={c.photo.src} alt={c.fullName} fallback={<span className="nophoto" />} /><figcaption><b>{c.fullName}</b><Credit p={c.photo} /></figcaption></figure>}
         <section className="split band">
           <div>
             <h2>The circuit</h2>
@@ -257,7 +259,7 @@ export function TrackPage() {
             {c.furthest && c.furthest.grid > 1 && <div><dt>Furthest back a winner started</dt><dd>{ordinal(c.furthest.grid)}</dd><p><Link href={`/drivers/${c.furthest.driver}`}>{c.furthest.name}</Link>, {c.furthest.year}</p></div>}
           </dl>}
         </section>
-        {pro && <LapData id={c.id} />}
+        <LapData id={c.id} />
         {c.next && <section className="sessions band"><h2>{c.next.name} {c.next.year}</h2>
           <ul>{c.next.sessions.map((x) => <li key={x.name}><span>{x.name}</span><b>{day(x.start, { weekday: 'short', day: 'numeric', month: 'short' })}, {new Date(x.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b></li>)}</ul>
           <p className="note">Times are in your time zone.</p></section>}

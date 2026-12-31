@@ -1,0 +1,2 @@
+/** Circuits with a full measured survey in /public/survey, made by backend/scripts/measure_tracks.py. */
+export const measured = new Set(['austin', 'bahrain', 'baku', 'hungaroring', 'interlagos', 'istanbul', 'jeddah', 'las-vegas', 'lusail', 'madring', 'marina-bay', 'melbourne', 'mexico-city', 'miami', 'monaco', 'montreal', 'monza', 'portimao', 'shanghai', 'silverstone', 'spa-francorchamps', 'spielberg', 'suzuka', 'yas-marina'])

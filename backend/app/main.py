@@ -202,13 +202,14 @@ def circuit(cid: str):
                 where r.circuit_id=? and x.fastest_lap_time_millis is not null
                 and r.circuit_layout_id=(select circuit_layout_id from race where circuit_id=? order by date desc limit 1)
                 order by x.fastest_lap_time_millis limit 1""", cid, cid)
-    raced = [w for w in winners if w["grid"]]
+    # Two drivers could share a winning car in the 1950s, which gives that race two rows. Count it once.
+    raced = list({(w["year"], w["round"]): w for w in reversed(winners) if w["grid"]}.values())
     count = {}
     for w in winners:
         count.setdefault(w["driver"], [w["name"], 0])[1] += 1
     kings = sorted(({"driver": k, "name": v[0], "wins": v[1]} for k, v in count.items()), key=lambda x: -x["wins"])[:5]
     best = lambda sql: q(sql + " where r.circuit_id=? group by 1 order by n desc, max(r.date) desc limit 5", cid)
-    team_wins = best("""select x.constructor_id id, k.name, count(*) n from race r join race_data x on x.race_id=r.id
+    team_wins = best("""select x.constructor_id id, k.name, count(distinct r.id) n from race r join race_data x on x.race_id=r.id
                         and x.type='RACE_RESULT' and x.position_number=1 join constructor k on k.id=x.constructor_id""")
     poles = best("""select x.driver_id id, d.name, count(*) n from race r join race_data x on x.race_id=r.id
                     and x.type='RACE_RESULT' and x.race_pole_position=1 join driver d on d.id=x.driver_id""")
@@ -223,7 +224,7 @@ def circuit(cid: str):
         e["color"] = team(e.pop("constructor"))["color"]
     # Lap lengths this circuit has raced on, oldest first.
     layouts = q("""select r.circuit_layout_id id, min(r.year) a, max(r.year) b, count(*) n, l.length, l.turns from race r
-                   join circuit_layout l on l.id=r.circuit_layout_id where r.circuit_id=? group by 1 order by 2""", cid)
+                   join circuit_layout l on l.id=r.circuit_layout_id where r.circuit_id=? group by 1 order by max(r.year), min(r.year)""", cid)
     today = dt.date.today().isoformat()
     ahead = sorted((r for s in store.seasons().values() for r in s["races"] if r["circuitId"] == cid and r["date"] >= today), key=lambda r: r["date"])
     back = [w for w in raced if w["grid"]]
@@ -242,10 +243,11 @@ def driver_index():
     span = {r["driver_id"]: r for r in q("""select driver_id, min(year) a, max(year) b from season_driver
                                             where total_race_starts > 0 group by 1""")}
     # Team a driver started most races for.
-    team_of = {}
+    team_of, teams_of = {}, {}
     for r in q("""select driver_id, constructor_id, count(*) n from race_data where type='RACE_RESULT'
                   group by 1,2 order by n"""):
         team_of[r["driver_id"]] = r["constructor_id"]
+        teams_of.setdefault(r["driver_id"], []).insert(0, constructors()[r["constructor_id"]]["name"])
     out = {}
     for d in q("select * from driver order by last_name"):
         if d["id"] not in span and d["id"] not in now:
@@ -260,7 +262,7 @@ def driver_index():
             "titles": d["total_championship_wins"], "starts": d["total_race_starts"], "wins": d["total_race_wins"],
             "podiums": d["total_podiums"], "poles": d["total_pole_positions"], "fastest": d["total_fastest_laps"],
             "points": float(d["total_points"]), "from": s["a"], "to": s["b"], "current": d["id"] in now,
-            "team": team(cid) if cid else None, "photo": photos.get(d["id"]),
+            "team": team(cid) if cid else None, "teams": teams_of.get(d["id"], []), "photo": photos.get(d["id"]),
             "cutout": cutout(d, now[d["id"]]) if d["id"] in now else None,
         }
     return out
@@ -278,8 +280,8 @@ def driver(did: str):
         raise HTTPException(404, "No such driver")
     seasons = q("""select s.year, s.position_text pos, s.total_race_starts starts, s.total_race_wins wins,
                    s.total_podiums podiums, s.total_pole_positions poles, s.total_points points,
-                   (select group_concat(distinct k.name) from season_entrant_driver e join constructor k on k.id=e.constructor_id
-                    where e.year=s.year and e.driver_id=s.driver_id and e.test_driver=0) team
+                   (select group_concat(distinct k.name) from race r join race_data x on x.race_id=r.id and x.type='RACE_RESULT'
+                    join constructor k on k.id=x.constructor_id where r.year=s.year and x.driver_id=s.driver_id) team
                    from season_driver s where s.driver_id=? and s.total_race_starts>0 order by s.year desc""", did)
     recent = q("""select r.year, r.round, g.name gp, r.circuit_id circuit, x.position_text pos,
                   x.race_grid_position_text grid, x.race_points points, x.race_reason_retired reason

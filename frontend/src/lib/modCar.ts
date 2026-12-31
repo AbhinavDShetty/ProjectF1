@@ -1,26 +1,30 @@
 import * as THREE from 'three'
 import type { F1Car } from './car'
-import { album, bytes, Mat, material, Pics, shape } from './mod'
+import { album, Mat, material, shape, shapes } from './mod'
 
 type File = {
-  mats: Mat[]; parts: [number, number, number, number, string, string, number][]; pics: Pics; tyres: Record<string, string>
-  pivots: Record<string, [number, number, number]>; swing: Record<string, [number[], number[]]>; skins: Record<string, { pics: Pics; map: Record<string, string> }>
+  mats: Mat[]; parts: [number, number, number, number, string, string, number, number[]][]; tyres: Record<string, string>
+  pivots: Record<string, [number, number, number]>; swing: Record<string, [number[], number[]]>; skins: Record<string, Record<string, string>>
 }
-/** Race liveries by circuit; anywhere else wears the first one of the season. */
-const LIVERY: Record<string, string> = { suzuka: '03japan', miami: '04miami', montreal: '05canada', monaco: '06monaco', silverstone: '09gbr', 'spa-francorchamps': '10belgium', hungaroring: '11hungary', monza: '13monza', sepang: '16sepang', austin: '18usa' }
+export type Who = 'russell' | 'antonelli'
+/** Every livery of the season: its name in the files, the circuit it was made for and a label. */
+export const LIVERIES: [string, string, string][] = [
+  ['01', '', 'Season start'], ['03japan', 'suzuka', 'Japan'], ['04miami', 'miami', 'Miami'], ['05canada', 'montreal', 'Canada'], ['06monaco', 'monaco', 'Monaco'], ['07', '', 'Round 7'],
+  ['09gbr', 'silverstone', 'Great Britain'], ['10belgium', 'spa-francorchamps', 'Belgium'], ['11hungary', 'hungaroring', 'Hungary'], ['13monza', 'monza', 'Monza'], ['16sepang', 'sepang', 'Sepang'], ['18usa', 'austin', 'United States'],
+]
+/** The livery raced at a circuit; anywhere else wears the first one of the season. */
+export const liveryAt = (circuit: string) => LIVERIES.find((l) => l[1] === circuit)?.[0] ?? '01'
 
-/** The full car model from this computer, with turning wheels, steering, opening wings and brake glow. */
-export async function buildModCar(id: string, driver: string, tyre: string | null): Promise<F1Car> {
+/** The full car model, with turning wheels, steering, opening wings and brake glow. */
+export async function buildModCar(who: Who, livery: string, tyre: string | null, large = false): Promise<F1Car> {
   const trash: { dispose(): void }[] = [], keep = <T extends { dispose(): void }>(x: T) => (trash.push(x), x)
-  const at = '/local/car/', f: File = await fetch(at + 'car.json').then((r) => { if (!r.ok) throw new Error('no car'); return r.json() })
-  const who = /antonelli/i.test(driver) ? 'antonelli' : 'russell', name = `${who[0].toUpperCase() + who.slice(1)}_`
-  const skinName = [name + LIVERY[id], name + '01'].find((k) => f.skins[k]) ?? '', skin = f.skins[skinName], dressed = !!skin && Object.keys(skin.map).length > 0
-  const [shapes, pictures, wrap] = await Promise.all([bytes(at + 'shapes.bin'), bytes(at + 'pictures.bin'), dressed ? bytes(`${at}skin_${skinName}.bin`) : null])
-  const pic = album(pictures, f.pics, keep), own = wrap ? album(wrap, skin.pics, keep) : null
-  const mats = f.mats.map((m) => {
-    const o = material(/^mirror$/i.test(m.name) ? { ...m, tex: {} } : m.tyre && f.tyres[tyre ?? 'SOFT'] ? { ...m, tex: { ...m.tex, Diffuse: f.tyres[tyre ?? 'SOFT'] } } : m, pic, keep, true) as THREE.MeshPhysicalMaterial
-    const mine = m.paint && own ? own(skin.map[m.paint], true) : null
-    if (mine) o.map = mine
+  const f: File = await fetch('/car/car.json').then((r) => { if (!r.ok) throw new Error('no car'); return r.json() })
+  const skin = f.skins[`${who === 'russell' ? 'Russell' : 'Antonelli'}_${livery}`] ?? {}, rubber = f.tyres[tyre ?? 'SOFT'] ?? f.tyres.SOFT
+  // Swap in this livery's paint and this set of tyres, so only the pictures in use are loaded.
+  const worn = f.mats.map((m) => { const own = m.tyre ? rubber : m.paint && skin[m.paint]; return /^mirror$/i.test(m.name) ? { ...m, tex: {} } : own ? { ...m, tex: { ...m.tex, Diffuse: own } } : m })
+  const [data, pic] = await Promise.all([shapes(), album(worn.flatMap((m) => Object.values(m.tex)), large, keep)])
+  const mats = worn.map((m) => {
+    const o = material(m, pic, keep)
     if (/paint|wing|carbon|TCAM/i.test(m.name)) { o.clearcoat = /paint|wing/.test(m.name) ? 1 : 0.6; o.clearcoatRoughness = 0.05; o.metalness = /paint/.test(m.name) ? 0.25 : 0.1; o.roughness = 0.34 }
     if (/^mirror$/i.test(m.name)) { o.metalness = 1; o.roughness = 0.02; o.color.set('#ffffff') }
     if (m.tyre) { o.roughness = 0.82; o.specularIntensity = 0.5 }
@@ -38,9 +42,9 @@ export async function buildModCar(id: string, driver: string, tyre: string | nul
     for (const k of ['SUSP_', 'DISC_']) { const g = new THREE.Group(), q = f.pivots[k + c]; g.position.set(q[0] - w[0], q[1] - w[1], q[2] - w[2]); (k === 'DISC_' ? wheel : hub).add(g); spots[k + c] = g }
   }
   for (const k of ['STEER_HR', 'R_ATV1', 'F_ATV1', 'F_ATV2', 'R_ATV2']) { const g = new THREE.Group(); g.position.set(...f.pivots[k]); if (k === 'R_ATV2') { g.position.sub(spots.R_ATV1.position); spots.R_ATV1.add(g) } else body.add(g); spots[k] = g }
-  for (const [mat, nv, ni, o, grp, tag, shadow] of f.parts) {
+  for (const [mat, nv, ni, o, grp, tag, shadow, uv] of f.parts) {
     if ((tag === 'russell' || tag === 'antonelli') && tag !== who) continue
-    const mesh = new THREE.Mesh(keep(shape(shapes, nv, ni, o)), mats[mat])
+    const mesh = new THREE.Mesh(keep(shape(data, nv, ni, o, uv)), mats[mat])
     mesh.castShadow = !!shadow && !mats[mat].transparent; mesh.receiveShadow = true
     ;(spots[grp] ?? body).add(mesh)
   }
@@ -82,7 +86,7 @@ export async function buildModCar(id: string, driver: string, tyre: string | nul
       for (const w of wheels) w.g.rotation.x += (v / w.r) * dt
       spots.HUB_LF.rotation.y = spots.HUB_RF.rotation.y = wheel; spots.STEER_HR.rotation.z = -wheel * 5
       for (const h of hot) h.opacity += ((brake ? 0.85 : 0) - h.opacity) * Math.min(1, dt * (brake ? 5 : 1.4))
-      const on = brake || Math.floor(performance.now() / 120) % 4 ? 0.05 : 2.4; for (const m of lights) m.emissiveIntensity = on
+      const on = !v || brake || Math.floor(performance.now() / 120) % 4 ? 0.05 : 2.4; for (const m of lights) m.emissiveIntensity = on
       body.rotation.x += (Math.max(-0.009, Math.min(0.009, -along * 0.0022)) - body.rotation.x) * Math.min(1, dt * 8)
       body.rotation.z += (Math.max(-0.012, Math.min(0.012, across * 0.003)) - body.rotation.z) * Math.min(1, dt * 8)
     },

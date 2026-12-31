@@ -77,8 +77,8 @@ export function Play() {
         <div className="split band">
           <section>
             <h2>{g.race.year} table</h2>
-            {g.board.length ? <table className="ptable board"><thead><tr><th>Pos</th><th>Player</th><th>Races</th><th>Last race</th><th>Points</th></tr></thead>
-              <tbody>{g.board.map((r, i) => <tr key={r.id} className={r.id === g.me?.id ? 'you' : r.id === 'model' ? 'bot' : ''}><td>{i + 1}</td><th scope="row">{r.name}{r.id === g.me?.id && <small>You</small>}</th><td>{r.races}</td><td>{r.last ?? '–'}</td><td>{r.points}</td></tr>)}</tbody></table>
+            {g.board.length ? <div className="scroll"><table className="ptable board"><thead><tr><th>Pos</th><th>Player</th><th>Races</th><th>Last race</th><th>Points</th></tr></thead>
+              <tbody>{g.board.map((r, i) => <tr key={r.id} className={r.id === g.me?.id ? 'you' : r.id === 'model' ? 'bot' : ''}><td>{i + 1}</td><th scope="row">{r.name}{r.id === g.me?.id && <small>You</small>}</th><td>{r.races}</td><td>{r.last ?? '–'}</td><td>{r.points}</td></tr>)}</tbody></table></div>
               : <p>No picks yet this season. Make the first one.</p>}
           </section>
           <section>

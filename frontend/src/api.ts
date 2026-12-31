@@ -7,7 +7,7 @@ export type Driver = {
   id: string; name: string; first: string; last: string; code: string; number: string | null
   country: string; cc: string; nationality: string; born: string; died: string | null; birthplace: string
   titles: number; starts: number; wins: number; podiums: number; poles: number; fastest: number; points: number
-  from: number; to: number; current: boolean; team: Team | null; photo: Photo | null; cutout: string | null
+  from: number; to: number; current: boolean; team: Team | null; /** Every team raced for, most starts first. */ teams: string[]; photo: Photo | null; cutout: string | null
 }
 export type Circuit = {
   id: string; name: string; fullName: string; place: string; country: string; cc: string; type: string; direction: string

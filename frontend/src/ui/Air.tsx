@@ -6,7 +6,8 @@ export default function Air() {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const cv = ref.current!, g = cv.getContext('2d')!
-    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+    // Phones get a still picture: the moving one costs battery and there is no pointer to react to.
+    const calm = matchMedia('(prefers-reduced-motion: reduce), (pointer: coarse)').matches
     let w = 0, h = 0, raf = 0, last = 0, t = 0
     const body = { x: 0.72, y: 0.45, tx: 0.72, ty: 0.45, r: 0 }
     const size = () => { w = cv.width = innerWidth; h = cv.height = innerHeight; body.r = Math.min(150, w * 0.12); if (calm) draw() }
@@ -35,7 +36,9 @@ export default function Air() {
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop)
       if (now - last < 32) return // 30 frames a second is plenty for a background
-      const dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt
+      const dt = Math.min(0.1, (now - last) / 1000); last = now
+      if (document.querySelector('.scene.lapping')) return // hidden behind the lap view
+      t += dt
       body.x += (body.tx - body.x) * dt * 2.2; body.y += (body.ty - body.y) * dt * 2.2
       draw()
     }

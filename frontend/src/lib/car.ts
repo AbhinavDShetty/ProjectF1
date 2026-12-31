@@ -9,7 +9,6 @@ const PAINT: [RegExp, string, string, string][] = [
   [/aston/i, '#00594c', '#06302a', '#cedc00'], [/williams/i, '#0a35b8', '#081336', '#59c1ff'], [/haas/i, '#eeeeec', '#101112', '#e10600'],
   [/audi/i, '#b9bcc0', '#141517', '#ff2a00'], [/cadillac/i, '#f0f0ee', '#0a0a0b', '#c5a04a'], [/sauber|kick/i, '#101312', '#0a0c0b', '#00e701'],
 ]
-export const TEAMS = ['Ferrari', 'McLaren', 'Mercedes', 'Red Bull', 'Racing Bulls', 'Alpine', 'Aston Martin', 'Williams', 'Haas', 'Audi', 'Cadillac']
 const BAND: Record<string, string> = { SOFT: '#ff2a1f', MEDIUM: '#ffd012', HARD: '#f4f2ec', INTERMEDIATE: '#35c25f', WET: '#2f86ff' }
 
 let file: Promise<THREE.Group> | null = null

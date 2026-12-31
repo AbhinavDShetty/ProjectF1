@@ -2,7 +2,6 @@
 import { Fragment, useState } from 'react'
 import { Link } from '../ui/Link'
 import { day, pct, Pick, Prediction, useApi } from '../api'
-import { usePro } from '../ui/pro'
 import { Bar, favourite, Img, Initials, PageHead, Status } from '../ui/bits'
 
 type Score = { winner: number; winner_in_top3: number; podium: number; log_loss: number }
@@ -51,7 +50,7 @@ function Why({ d, scale }: { d: Pick; scale: number }) {
 }
 
 type Model = { factors: { key: string; label: string; before: number | null; after: number | null }[] }
-/** Hardcore mode: what the model learned to care about. */
+/** What the model learned to care about. */
 function Weights() {
   const { data } = useApi<Model>('/model')
   if (!data) return null
@@ -68,7 +67,6 @@ function Weights() {
 }
 
 export default function Predict() {
-  const { pro } = usePro()
   const { data, error } = useApi<Prediction>('/prediction', 300000)
   const acc = useApi<Year[]>('/accuracy')
   const [open, setOpen] = useState<string | null>(null)
@@ -123,7 +121,7 @@ export default function Predict() {
         </div>
       </section>
 
-      {pro && <Weights />}
+      <Weights />
       <section className="chalk">
         <div className="wrap">
           <h2>How often it is right</h2>

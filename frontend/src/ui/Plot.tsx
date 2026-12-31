@@ -24,10 +24,10 @@ export function ticks(a: number, b: number, n: number) {
 const L = 52, B = 22
 
 /** One line chart. `cursor` is an x value shared by every chart that gets the same state. */
-export default function Plot({ title, series, x, y, height = 180, cursor, onCursor, fmtY = String, fmtX, labels, bands, step, yTicks = 4, tip, invert, zero, note }: {
+export default function Plot({ title, series, x, y, height = 180, cursor, onCursor, fmtY = String, fmtX, labels, bands, step, yTicks = 4, tip, invert, zero, note, onPick }: {
   title: string; series: Series[]; x: [number, number]; y: [number, number]; height?: number; cursor: number | null; onCursor: (v: number | null) => void
   fmtY?: (v: number) => string; fmtX?: (v: number) => string; labels?: boolean; bands?: [number, number, string][]; step?: boolean; yTicks?: number
-  tip?: (x: number) => ReactNode; invert?: boolean; zero?: boolean; note?: ReactNode
+  tip?: (x: number) => ReactNode; invert?: boolean; zero?: boolean; note?: ReactNode; onPick?: (x: number) => void
 }) {
   const [ref, w] = useWidth<HTMLDivElement>()
   const R = labels ? 48 : 12, b = fmtX ? B : 6
@@ -55,7 +55,7 @@ export default function Plot({ title, series, x, y, height = 180, cursor, onCurs
   return (
     <figure className="plot" ref={ref}>
       <figcaption><b>{title}</b>{cursor != null && tip && <span>{tip(cursor)}</span>}</figcaption>
-      {w > 50 && <svg width={w} height={height} role="img" aria-label={title} onPointerMove={at} onPointerDown={at} onPointerLeave={(e) => e.pointerType === 'mouse' && onCursor(null)}>
+      {w > 50 && <svg width={w} height={height} role="img" aria-label={title} onPointerMove={at} onPointerDown={at} onClick={onPick && ((e) => { const r = e.currentTarget.getBoundingClientRect(); onPick(Math.max(x[0], Math.min(x[1], x[0] + ((e.clientX - r.left - L) / (w - L - R)) * (x[1] - x[0])))) })} onPointerLeave={(e) => e.pointerType === 'mouse' && onCursor(null)}>
         {bands?.map(([p, q, name], i) => <g key={i}><rect x={X(p)} y={8} width={Math.max(2, X(q) - X(p))} height={height - 8 - b} className="shade"><title>{name}</title></rect></g>)}
         {ticks(y[0], y[1], yTicks).map((v) => <g key={v}><line x1={L} x2={w - R} y1={Y(v)} y2={Y(v)} className={zero && v === 0 ? 'grid base' : 'grid'} /><text x={L - 8} y={Y(v) + 4} textAnchor="end">{fmtY(v)}</text></g>)}
         {fmtX && ticks(x[0], x[1], Math.max(3, Math.floor(w / 130))).map((v) => <text key={v} x={X(v)} y={height - 4} textAnchor="middle">{fmtX(v)}</text>)}

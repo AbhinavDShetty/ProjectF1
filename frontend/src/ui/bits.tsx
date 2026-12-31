@@ -3,11 +3,13 @@ import dynamic from 'next/dynamic'
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import scenes from '../../public/scenes/index.json'
 import { Link } from './Link'
+import type { LapLink } from './Scene3D'
 import { Circuit, day, Driver, flag, Photo, Pick, Race } from '../api'
 
 const Track3D = dynamic(() => import('./Track3D'), { ssr: false })
 const SCENES = new Set<string>(scenes)
 const Scene3D = dynamic(() => import('./Scene3D'), { ssr: false })
+const LapStudy = dynamic(() => import('./LapStudy'), { ssr: false })
 
 export const Flag = ({ cc, name }: { cc: string; name: string }) => (
   <img className="flag" src={flag(cc)} alt={name} width={28} height={19} loading="lazy" />
@@ -71,11 +73,11 @@ export const Credit = ({ p }: { p: Photo }) => (
 )
 
 /** A picture that falls back to its placeholder if the remote file is gone. */
-export function Img({ src, alt, className, fallback, eager }: { src?: string | null; alt: string; className?: string; fallback: ReactNode; eager?: boolean }) {
+export function Img({ src, alt, className, fallback, eager, srcSet, sizes }: { src?: string | null; alt: string; className?: string; fallback: ReactNode; eager?: boolean; srcSet?: string; sizes?: string }) {
   const [bad, setBad] = useState(false)
   useEffect(() => setBad(false), [src])
   if (!src || bad) return <>{fallback}</>
-  return <img className={className} src={src} alt={alt} loading={eager ? 'eager' : 'lazy'} onError={() => setBad(true)} />
+  return <img className={className} srcSet={srcSet} sizes={sizes} src={src} alt={alt} decoding="async" loading={eager ? 'eager' : 'lazy'} onError={() => setBad(true)} />
 }
 
 export const Initials = ({ d }: { d: { name: string } }) => (
@@ -114,15 +116,22 @@ export function Countdown({ to }: { to: string }) {
 }
 
 /** The circuit in its real surroundings when we have a scene for it, else its glowing outline. */
-function TrackModel({ c }: { c: Circuit }) {
-  const [bad, setBad] = useState<string | null>(null)
-  if (SCENES.has(c.id) && bad !== c.id) return <Scene3D id={c.id} label={c.fullName} street={c.type === 'STREET'} onFail={() => setBad(c.id)} />
+function TrackModel({ c, onLap }: { c: Circuit; onLap: (l: LapLink | null) => void }) {
+  const [bad, setBad] = useState<string | null>(null), box = useRef<HTMLDivElement>(null), [near, setNear] = useState(false)
+  // The 3D engine and map load only once the panel is close to the screen.
+  useEffect(() => {
+    const o = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setNear(true); o.disconnect() } }, { rootMargin: '500px' })
+    if (box.current) o.observe(box.current)
+    return () => o.disconnect()
+  }, [])
+  if (!near) return <div className="scene" ref={box} />
+  if (SCENES.has(c.id) && bad !== c.id) return <Scene3D id={c.id} label={c.fullName} street={c.type === 'STREET'} onFail={() => setBad(c.id)} onLap={onLap} />
   return c.path ? <Track3D path={c.path} label={c.fullName} /> : null
 }
 
 /** Big stage: the 3D model with facts over it, and optionally a strip to switch tracks. */
 export function TrackPanel({ c, race, list, onPick, photo = true, lead, open }: { c: Circuit; race?: Race; list?: Circuit[]; onPick?: (i: number) => void; photo?: boolean; lead?: boolean; open?: boolean }) {
-  const strip = useRef<HTMLDivElement>(null)
+  const strip = useRef<HTMLDivElement>(null), [lap, setLap] = useState<LapLink | null>(null)
   const at = list?.findIndex((x) => x.id === c.id) ?? -1
   useEffect(() => {
     const box = strip.current, el = box?.children[at] as HTMLElement | undefined
@@ -132,7 +141,7 @@ export function TrackPanel({ c, race, list, onPick, photo = true, lead, open }: 
   return (
     <section className={lead ? "stage lead" : "stage"} aria-label={c.fullName}>
       <div className="frame">
-        <TrackModel c={c} />
+        <TrackModel c={c} onLap={setLap} />
         <div className={c.name.length > 9 ? 'title long' : 'title'} key={c.id}>
           <p><Flag cc={c.cc} name={c.country} /> {c.place}, {c.country}</p>
           {lead && !list ? <h1><Letters text={c.name} /></h1> : <h2><Link href={`/tracks/${c.id}`}><Letters text={c.name} /></Link></h2>}
@@ -147,6 +156,7 @@ export function TrackPanel({ c, race, list, onPick, photo = true, lead, open }: 
         </div>
         {photo && c.photo && <figure className="shot" key={c.id + 'p'}><Link href={`/tracks/${c.id}`}><img src={c.photo.src} alt={`${c.fullName}. Open track page`} /></Link><figcaption><Credit p={c.photo} /></figcaption></figure>}
       </div>
+      {lap && <LapStudy link={lap} />}
       {list && (
         <div className="strip">
           <button onClick={() => step(-1)} aria-label="Previous track">←</button>
