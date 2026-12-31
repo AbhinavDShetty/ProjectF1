@@ -1,2 +1,14 @@
 .env
 /f1venv
+.venv/
+__pycache__/
+node_modules/
+dist/
+backend/data/f1db.db
+backend/data/f1db.tmp
+backend/data/cache/
+.pytest_cache/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+backend/data/game.db

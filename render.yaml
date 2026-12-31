@@ -1,0 +1,23 @@
+# Render blueprint for the Python API. In Render: New > Blueprint > pick this repository.
+services:
+  - type: web
+    name: apex-f1-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt && python scripts/build_data.py f1db model
+    startCommand: uvicorn app.main:app --timeout-keep-alive 75 --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    buildFilter:
+      paths:
+        - backend/**
+        - render.yaml
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATABASE_URL # Neon address for the podium game
+        sync: false
+      - key: OPENF1_USERNAME # optional, for full live timing
+        sync: false
+      - key: OPENF1_PASSWORD
+        sync: false

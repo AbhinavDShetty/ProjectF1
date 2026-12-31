@@ -1,0 +1,73 @@
+{
+ "features": [
+  "gap",
+  "gap_late",
+  "position",
+  "strength",
+  "stops"
+ ],
+ "w": [
+  2.1639,
+  5.2334,
+  1.1278,
+  1.365,
+  1.8236
+ ],
+ "races": 84,
+ "skipped": 1,
+ "test_season": 2026,
+ "test": {
+  "first quarter": {
+   "log_loss": 1.197,
+   "favourite_wins": 0.596,
+   "leader_wins": 0.436
+  },
+  "second quarter": {
+   "log_loss": 0.86,
+   "favourite_wins": 0.612,
+   "leader_wins": 0.446
+  },
+  "third quarter": {
+   "log_loss": 0.573,
+   "favourite_wins": 0.75,
+   "leader_wins": 0.658
+  },
+  "last quarter": {
+   "log_loss": 0.203,
+   "favourite_wins": 0.952,
+   "leader_wins": 0.928
+  }
+ },
+ "calibration": [
+  [
+   0.048,
+   0.027,
+   1307
+  ],
+  [
+   0.143,
+   0.252,
+   404
+  ],
+  [
+   0.382,
+   0.416,
+   341
+  ],
+  [
+   0.608,
+   0.661,
+   180
+  ],
+  [
+   0.827,
+   0.711,
+   353
+  ],
+  [
+   0.946,
+   0.986,
+   218
+  ]
+ ]
+}
