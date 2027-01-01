@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import type { Livery } from './livery'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 
 /** Paint for each team: main, second, accent. Colours only, no logos. */
@@ -143,4 +144,5 @@ export async function buildCar(team: string, color: string, tyre: string | null,
     dispose() { trash.forEach((q) => q.dispose()) },
   }
 }
-export type F1Car = Awaited<ReturnType<typeof buildCar>>
+/** `wear` is there on the full model only. */
+export type F1Car = Awaited<ReturnType<typeof buildCar>> & { wear?: (l: Livery | null) => void }

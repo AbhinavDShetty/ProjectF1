@@ -468,6 +468,13 @@ def limits(B, G):
         d = np.abs(i - s[:, None])
         ok = np.minimum(d, B.n - d) <= 3
         out[j] = np.where(ok.all(1), SPAN, np.maximum(1.5, ok.argmin(1) + 0.75))
+    # A hillside road high above another part of the lap: its sheet must end before it hangs over the road below.
+    for j, g in enumerate((-1, 1)):
+        d, i = flat.query(B.at(np.repeat(s, len(L)), np.tile(L * g, B.n)))
+        d, i = d.reshape(B.n, -1), i.reshape(B.n, -1)
+        a = np.abs(i - s[:, None])
+        bad = (d < 11) & (np.minimum(a, B.n - a) > 80) & (B.y[:, None] - B.y[i] > 3) & (L > 7)
+        out[j] = np.where(bad.any(1), np.minimum(out[j], np.maximum(4, bad.argmax(1) + 0.5)), out[j])
     # A road crossing over another: stop at the edge of the bridge.
     for i in range(B.n):
         for q in flat.query_ball_point([B.x[i], B.z[i]], 34):

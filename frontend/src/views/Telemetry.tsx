@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
 import { day, get, lapTime, useApi, useLast } from '../api'
-import { corners, fit, forces, median, read, Session, TYRE, TelDriver, Trace, Weekend } from '../lib/tel'
+import { corners, driven, fit, pin, forces, median, read, Session, TYRE, TelDriver, Trace, Weekend } from '../lib/tel'
 import Plot, { Key, Series, useWidth } from '../ui/Plot'
 import Select from '../ui/Select'
 import { PageHead, Status } from '../ui/bits'
@@ -9,7 +9,7 @@ import { Link } from '../ui/Link'
 import { Jump, signed, Tiles } from '../ui/Deep'
 
 type Chosen = { number: number; lap: number }
-export const best = (d: TelDriver) => d.laps.filter((l) => l.t && l.at != null && !l.out).sort((a, b) => a.t! - b.t!)[0]
+export const best = (d: TelDriver) => d.laps.filter((l) => l.t && l.at != null && !l.out && !l.del).sort((a, b) => a.t! - b.t!)[0]
 /** Colour per driver, dashed when a chosen team-mate already uses it. */
 export const styles = (ds: { color: string }[]) => ds.map((d, i) => ({ color: d.color, dash: ds.slice(0, i).some((x) => x.color === d.color) }))
 
@@ -130,19 +130,19 @@ function Lab({ s, year }: { s: Session; year: number }) {
   const view = useMemo(() => {
     if (!ok.length) return null
     const raw = ok.map((c) => laps[id(c)] as Trace), len = median(raw.map((t) => t.d.at(-1)!))
-    const T = raw.map((t) => fit(t, len)), ds = ok.map(who), st = styles(ds), turns = corners(T[0])
+    const T = pin(raw.map((t) => fit(t, len)), ok.map((c) => who(c).laps.find((l) => l.n === c.lap)!)), ds = ok.map(who), st = styles(ds), turns = corners(T[0])
     // The same driver can be picked twice, so name lines by lap when that happens.
     const names = ok.map((c, i) => ok.filter((o) => o.number === c.number).length > 1 ? `${ds[i].code} ${c.lap}` : ds[i].code)
     const line = (f: (t: Trace, i: number) => number[]): Series[] => T.map((t, i) => { const col = f(t, i); return { id: names[i], ...st[i], pts: t.d.map((d, j) => [d, col[j]] as [number, number]) } })
     const delta = T.slice(1).map((t, i): Series => ({ id: names[i + 1], ...st[i + 1], pts: Array.from({ length: 301 }, (_, j) => { const d = (j / 300) * len; return [d, read(t.d, t.t, d) - read(T[0].d, T[0].t, d)] as [number, number] }) }))
-    const holes = raw.map((t) => t.v.findIndex((v, i) => i > 0 && Math.abs(v - t.v[i - 1]) > 50))
+    const holes = T.map((t) => { const out: [number, number][] = []; t.est?.forEach((e, i) => { if (!e) return; const p = out.at(-1); if (p && t.est![i - 1]) p[1] = t.d[i]; else out.push([t.d[i], t.d[i]]) }); return out })
     const f = T.map(forces)
     return { gx: line((_, i) => f[i].long), gy: line((_, i) => f[i].lat), holes, T, len, ds, st, names, turns, delta, v: line((t) => t.v), thr: line((t) => t.thr), brk: line((t) => t.brk), gear: line((t) => t.gear), rpm: line((t) => t.rpm), drs: line((t) => t.drs), f }
   }, [sig]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const csv = () => {
-    const rows = ['driver,lap,time_s,distance_m,speed_kmh,throttle_pct,brake,gear,rpm,drs,x_m,y_m,z_m']
-    view!.T.forEach((t, i) => t.t.forEach((v, j) => rows.push([view!.ds[i].code, ok[i].lap, v, t.d[j].toFixed(1), t.v[j], t.thr[j], t.brk[j], t.gear[j], t.rpm[j], t.drs[j], t.x[j], t.y[j], t.z[j]].join())))
+    const rows = ['driver,lap,time_s,distance_m,speed_kmh,throttle_pct,brake,gear,rpm,drs,x_m,y_m,z_m,estimated']
+    view!.T.forEach((t, i) => t.t.forEach((v, j) => rows.push([view!.ds[i].code, ok[i].lap, v, t.d[j].toFixed(1), t.v[j], t.thr[j], t.brk[j], t.gear[j], t.rpm[j], t.drs[j], t.x[j], t.y[j], t.z[j], t.est?.[j] ?? ''].join())))
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })); a.download = `${s.year}-${s.place}-${s.name}.csv`.replace(/\s+/g, '-').toLowerCase(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
   if (!field.length) return <p className="status">No complete laps were recorded in this session.</p>
@@ -158,7 +158,7 @@ function Lab({ s, year }: { s: Session; year: number }) {
             <Select label={i ? 'Compare with' : 'Reference'} value={c.number} onChange={(n) => setSel(sel.map((o, j) => j === i ? { number: n, lap: best(s.drivers.find((q) => q.number === n)!).n } : o))}
               options={field.map((q) => ({ value: q.number, label: q.name, hint: lapTime(best(q).t) }))} />
             <Select label="Lap" value={c.lap} onChange={(n) => setSel(sel.map((o, j) => j === i ? { ...o, lap: n } : o))}
-              options={d.laps.filter((l) => l.t && l.at != null).map((l) => ({ value: l.n, label: `Lap ${l.n}${l.n === best(d).n ? ', fastest' : ''}`, hint: `${lapTime(l.t)} ${l.tyre?.[0] ?? ''}` }))} />
+              options={driven(d.laps).map((l) => ({ value: l.n, label: `Lap ${l.n}${l.n === best(d).n ? ', fastest' : ''}`, hint: `${lapTime(l.t)} ${l.del ? 'deleted' : l.tyre?.[0] ?? ''}` }))} />
             {sel.length > 1 && <button className="mini" onClick={() => setSel(sel.filter((_, j) => j !== i))}>Remove</button>}
           </div>
         ) })}
@@ -174,7 +174,7 @@ function Lab({ s, year }: { s: Session; year: number }) {
           <button className="mini" onClick={csv}>Download as CSV</button>
           <Link className="mini" href={`/strategy?y=${year}&s=${s.key}`} hidden={!s.race}>Race pace</Link>
         </div>
-        {view.holes.map((h, i) => h > 0 && <p key={i} className="note" role="status">The feed dropped out for a moment on {view.names[i]}'s lap, near {Math.round(view.T[i].d[h])} m. Speed and g-force there are not real.</p>)}
+        {view.holes.map((h, i) => h.length > 0 && <p key={i} className="note" role="status">The car sent no data for part of {view.names[i]}'s lap ({h.map(([a, b]) => `${Math.round(a)} to ${Math.round(b)} m`).join(', ')}). Values there are estimates from its position.</p>)}
         <div className="lab" id="traces">
           <div>
             <Plot {...p} title="Speed, km/h" series={view.v} y={[40, 360]} height={260} labels tip={show((t, d) => read(t.d, t.v, d).toFixed(0))} />

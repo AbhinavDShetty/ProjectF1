@@ -172,6 +172,8 @@ def merge(wm):
     out["drivers"].update({k: slim(faces[x]) for k, x in picks["drivers"].items() if x in faces})
     out["galleries"] = {c: [{**slim(info[x]), "year": year(info[x], x)} for x in g if x in info and info[x]["license"]] for c, g in picks["circuits"].items()}
     out["circuits"].update({c: {k: v for k, v in g[0].items() if k != "year"} for c, g in out["galleries"].items() if g})
+    for c in picks.get("none", []):  # only a drawn map or a picture of something else exists
+        out["circuits"].pop(c, None)
     missing = [x for x in [*picks["drivers"].values(), *(y for g in picks["circuits"].values() for y in g)] if x not in info and x not in faces]
     f.write_text(json.dumps(out, ensure_ascii=False), "utf-8")
     print("drivers with a photo:", len(out["drivers"]), "| gallery photos:", sum(map(len, out["galleries"].values())), "| not found:", missing)

@@ -15,7 +15,21 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
-      - key: DATABASE_URL # Neon address for the podium game
+      - key: DATABASE_URL # Neon address for accounts, streaks and the podium game
+        sync: false
+      - key: SITE_URL # the Vercel address of the site
+        sync: false
+      - key: SITE_KEY # made here; copy the same value to Vercel, so only the site can reach accounts
+        generateValue: true
+      - key: SECRET_KEY # made here; never change it, or two-step sign-in breaks for everyone who uses it
+        generateValue: true
+      - key: BREVO_API_KEY # sends sign-up codes
+        sync: false
+      - key: MAIL_FROM # sender address confirmed in Brevo
+        sync: false
+      - key: GOOGLE_CLIENT_ID # optional, for "Continue with Google"
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: OPENF1_USERNAME # optional, for full live timing
         sync: false

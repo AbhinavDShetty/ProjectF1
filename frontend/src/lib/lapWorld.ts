@@ -2,12 +2,11 @@ import * as THREE from 'three'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
 import { anyCar } from './anyCar'
 import { cubic, makeDriver } from './driver'
-import { matte } from './matte'
+import { DESERT, groundMap, landSkin, makeSetting, makeTown, mapKind, Place, plantTrees } from './setting'
 import { at, CAR, LapFile, makePath, Path, RealLap, Run, simulate } from './lap'
 
-export type Place = { size: number; grid: number; h: number[]; water: number | null; track: number[][]; buildings: number[][] }
+export type { Place }
 const rand = (n: number) => { const x = Math.sin(n * 91.7) * 43758.5453; return x - Math.floor(x) }
-const DESERT = new Set(['bahrain', 'jeddah', 'lusail', 'yas-marina', 'las-vegas', 'kyalami'])
 
 /** Draw a small tiling picture in code. */
 function draw(w: number, h: number, f: (g: CanvasRenderingContext2D) => void) {
@@ -22,7 +21,7 @@ function draw(w: number, h: number, f: (g: CanvasRenderingContext2D) => void) {
  * The circuit at real size, in metres, as a scene of its own: road, kerbs, run-off, barriers, stands,
  * the real buildings, woods and hills around it, and a car driving the lap.
  */
-export async function makeLapWorld(id: string, place: Place, kinds: Uint8ClampedArray, file: LapFile, street: boolean, lite = false) {
+export async function makeLapWorld(id: string, place: Place, kinds: Uint8ClampedArray, shot: HTMLImageElement | null, file: LapFile, street: boolean, lite = false) {
   const group = new THREE.Scene(), bin: { dispose(): void }[] = []
   const keep = <T extends { dispose(): void }>(x: T) => (bin.push(x), x)
   const desert = DESERT.has(id), track = place.track
@@ -35,18 +34,12 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
   // ---- pictures and light
   const tl = new THREE.TextureLoader()
   const pic = async (f: string, colour = true) => { const t = keep(await tl.loadAsync(`/world/${f}.webp`)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 12; if (colour) t.colorSpace = THREE.SRGBColorSpace; return t }
-  const [road, roadN, grass, grassN, gravel, concrete, leaves, sky, light, model] = await Promise.all([
-    pic('asphalt_diff'), pic('asphalt_nor', false), pic('grass_diff'), pic('grass_nor', false), pic('gravel_diff'), pic('concrete_diff'), pic('trees'), pic('sky'),
+  const [road, roadN, grass, grassN, gravel, concrete, sky, light, model] = await Promise.all([
+    pic('asphalt_diff'), pic('asphalt_nor', false), pic('grass_diff'), pic('grass_nor', false), pic('gravel_diff'), pic('concrete_diff'), pic('sky'),
     new HDRLoader().loadAsync('/world/sky.hdr'), anyCar(id, real),
   ])
   bin.push(light, model)
-  sky.mapping = light.mapping = THREE.EquirectangularReflectionMapping
-  group.background = sky; group.environment = light; group.environmentIntensity = 0.62
-  group.fog = new THREE.Fog(desert ? '#c9c4b8' : '#b4c1cd', 260, desert ? 2600 : 3000)
-  const SUN = new THREE.Vector3(0.55, 0.743, 0.38).normalize(), sun = new THREE.DirectionalLight('#fff1dc', 3.3)
-  sun.castShadow = true; sun.shadow.mapSize.setScalar(lite ? 1024 : 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05
-  Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 75, bottom: -75, near: 20, far: 420 })
-  group.add(sun, sun.target)
+  const set = makeSetting(id, group, keep, lite, p.x, p.z, sky, light), { SUN, sun } = set, matte = set.finish, clear = <T extends THREE.Material>(m: T, sheen: number) => set.finish(m, sheen, true)
 
   // ---- positions along the road: u in points, lat in metres to the right, h above the road
   const H = (u: number) => { const i = Math.floor(u), f = u - i; return half[wrap(i)] * (1 - f) + half[wrap(i + 1)] * f }
@@ -80,28 +73,7 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
     const gx = Math.min(N - 1.001, Math.max(0, (x / S + 0.5) * (N - 1))), gz = Math.min(N - 1.001, Math.max(0, (z / S + 0.5) * (N - 1))), i = Math.floor(gz), j = Math.floor(gx), u = gx - j, v = gz - i, g = (a: number, b: number) => lp.getY(a * N + b)
     return (g(i, j) * (1 - u) + g(i, j + 1) * u) * (1 - v) + (g(i + 1, j) * (1 - u) + g(i + 1, j + 1) * u) * v
   }
-  const K = Math.round(Math.sqrt(kinds.length / 4))
-  const kind = (x: number, z: number) => { // what the map says is here
-    const u = Math.floor((x / S + 0.5) * K), v = Math.floor((z / S + 0.5) * K); if (u < 0 || v < 0 || u >= K || v >= K) return 'open'
-    const i = (v * K + u) * 4; return kinds[i + 2] > 120 ? 'water' : kinds[i] > 80 ? 'road' : kinds[i + 1] > 210 ? 'wood' : kinds[i + 1] > 90 ? 'grass' : 'open'
-  }
-  const TINT = desert ? { water: [38, 82, 104], road: [92, 90, 88], wood: [120, 118, 78], grass: [128, 128, 84], open: [186, 164, 128] } : { water: [36, 66, 84], road: [88, 88, 88], wood: [58, 74, 38], grass: [92, 106, 58], open: street ? [128, 126, 120] : [104, 112, 68] }
-  const cover = keep(draw(K, K, (g) => {
-    const d = g.createImageData(K, K)
-    for (let v = 0; v < K; v++) for (let u = 0; u < K; u++) { const c = TINT[kind(((u + 0.5) / K - 0.5) * S, ((v + 0.5) / K - 0.5) * S)]; d.data.set([c[0], c[1], c[2], 255], (v * K + u) * 4) }
-    g.putImageData(d, 0, 0); g.filter = 'blur(1.2px)'; g.drawImage(g.canvas, 0, 0)
-  }))
-  cover.wrapS = cover.wrapT = THREE.ClampToEdgeWrapping
-  const landMat = keep(new THREE.MeshStandardMaterial({ map: cover, roughness: 1 }))
-  landMat.onBeforeCompile = (sh) => {
-    sh.uniforms.fine = { value: grass }
-    sh.vertexShader = 'varying vec2 vG;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = position.xz;')
-    // Two sizes of the same grass, by brightness only, so the map keeps its colours and no tiling shows.
-    sh.fragmentShader = 'varying vec2 vG; uniform sampler2D fine;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      float g1 = dot(texture2D(fine, vG / 5.).rgb, vec3(.33)), g2 = dot(texture2D(fine, vG.yx / 47.).rgb, vec3(.33)), g3 = dot(texture2D(fine, vG / 310.).rgb, vec3(.33));
-      diffuseColor.rgb *= (.35 + g1 * 3.6) * (.6 + g2 * 2.2) * (.7 + g3 * 1.7);`)
-  }
-  matte(landMat, 0.05)
+  const kind = mapKind(kinds, S), landMat = landSkin(keep, set, groundMap(keep, kinds, shot, desert), grass)
   const field = new THREE.Mesh(land, landMat); field.receiveShadow = true; group.add(field)
   // Beyond the mapped square the land runs on to the horizon.
   const far = new THREE.Mesh(keep(new THREE.RingGeometry(S * 0.45, 9000, 48).rotateX(-Math.PI / 2)), matte(keep(new THREE.MeshStandardMaterial({ color: desert ? '#a58f6c' : '#56663a', roughness: 1 })), 0)); far.position.y = -3; group.add(far)
@@ -192,7 +164,7 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
   else vm.onBeforeCompile = (sh) => {
     sh.uniforms.stones = { value: gravel }
     sh.fragmentShader = 'uniform sampler2D stones;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
-      vec3 turf = mix(texture2D(map, vMapUv * 1.9).rgb, texture2D(map, vMapUv * .7).rgb, .35) * (.05 + texture2D(map, vMapUv * .13).g * .55 + texture2D(map, vMapUv.yx * .031).g * .4) * ${desert ? 'vec3(6.3, 5.6, 4.5)' : 'vec3(2.05, 2.95, 1.6)'} * (1. + .07 * sign(sin(vMapUv.x * 4.2))); vec3 pit = texture2D(stones, vMapUv * 1.3).rgb * vec3(1.45, 1.38, 1.22);
+      vec3 turf = mix(texture2D(map, vMapUv * 1.9).rgb, texture2D(map, vMapUv * .7).rgb, .35) * (.05 + texture2D(map, vMapUv * .13).g * .55 + texture2D(map, vMapUv.yx * .031).g * .4) * ${desert ? 'vec3(6.3, 5.6, 4.5)' : 'vec3(1.5, 2.45, 1.35)'} * (1. + .025 * sign(sin(vMapUv.x * 4.2))); vec3 pit = texture2D(stones, vMapUv * 1.3).rgb * vec3(1.45, 1.38, 1.22);
       float gv = smoothstep(.35, .65, vColor.r + (texture2D(stones, vMapUv * .3).r - .5) * .35); diffuseColor.rgb = mix(turf, pit, gv) * vColor.g;`).replace('#include <color_fragment>', '')
   }
   matte(vm, 0.05)
@@ -307,27 +279,22 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
   const rings = place.buildings.map((b, i) => { const r: THREE.Vector2[] = []; for (let j = 2; j < b.length; j += 2) r.push(new THREE.Vector2(b[j] / 2, b[j + 1] / 2)); if (THREE.ShapeUtils.area(r) < 0) r.reverse(); return { r, y: b[1] / 10, h: Math.max(3, b[0] / 2), i, role: role(r) } })
     .filter(({ r, role }) => { if (role === 'stand') return false; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], m = Math.ceil(a.distanceTo(b) / 5) || 1; for (let q = 0; q < m; q++) { const c = near(a.x + ((b.x - a.x) * q) / m, a.y + ((b.y - a.y) * q) / m); if (c.i >= 0 && c.d < half[c.i] + (street ? 2.9 : 9)) return false } } return true })
   const taken = new Set<string>(); rings.forEach(({ r }) => r.forEach((q) => taken.add(`${Math.round(q.x / 12)},${Math.round(q.y / 12)}`)))
-  const front = keep(draw(512, 512, (g) => {
-    g.fillStyle = '#d9d5cc'; g.fillRect(0, 0, 512, 512)
-    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
-      const a = x * 128, b = y * 128, k = rand(x * 7 + y * 31), q = g.createLinearGradient(a, b, a + 90, b + 128)
-      q.addColorStop(0, k > 0.6 ? '#7f95a5' : '#4a5966'); q.addColorStop(1, '#1f282f'); g.fillStyle = '#a9a59c'; g.fillRect(a + 16, b + 22, 96, 78); g.fillStyle = q; g.fillRect(a + 21, b + 27, 86, 68); g.fillStyle = '#d0ccc3'; g.fillRect(a + 62, b + 27, 4, 68); g.fillStyle = '#0002'; g.fillRect(a, b + 120, 128, 5)
-    }
-  }))
   const garage = keep(draw(256, 256, (g) => {
     g.fillStyle = '#e4e5e4'; g.fillRect(0, 0, 256, 256); g.fillStyle = '#15181a'; g.fillRect(14, 142, 228, 114); g.fillStyle = '#c9281a'; g.fillRect(0, 122, 256, 14)
     for (let i = 0; i < 4; i++) { const q = g.createLinearGradient(0, 24, 40, 112); q.addColorStop(0, '#86a0b1'); q.addColorStop(1, '#26333c'); g.fillStyle = q; g.fillRect(4 + i * 63, 26, 59, 84) }
     g.fillStyle = '#e4e5e4'; g.fillRect(0, 66, 256, 6); g.fillStyle = '#ffffff55'; g.fillRect(40, 150, 176, 5)
   }))
-  const wb = { pos: [] as number[], uv: [] as number[], col: [] as number[] }, pt = { pos: [] as number[], uv: [] as number[], col: [] as number[] }, rb = { pos: [] as number[], col: [] as number[] }
+  const pt = { pos: [] as number[], uv: [] as number[], col: [] as number[] }, rb = { pos: [] as number[], col: [] as number[] }, town = makeTown(set, group, keep)
   rings.forEach(({ r, y, h: h0, i, role }) => {
-    const pits = role === 'pit', h = pits ? Math.max(9, Math.min(14, h0)) : h0, to = pits ? pt : wb, c = pits ? new THREE.Color('#ffffff') : new THREE.Color().setHSL(0.07 + rand(i) * 0.05, 0.05 + rand(i + 3) * 0.16, 0.5 + rand(i + 5) * 0.32), y0 = Math.min(y, ...r.map((q) => ground(q.x, q.y))) - 2, y1 = y + h
-    let run = 0
-    r.forEach((a, j) => { const b = r[(j + 1) % r.length], l = a.distanceTo(b), e = run + l; for (const [q, yy, s] of [[a, y0, run], [a, y1, run], [b, y0, e], [b, y0, e], [a, y1, run], [b, y1, e]] as [THREE.Vector2, number, number][]) { to.pos.push(q.x, yy, q.y); to.uv.push(s / (pits ? 7 : 14), (yy - y) / (pits ? h : 13)); to.col.push(c.r, c.g, c.b) } run = e })
-    const t = 0.34 + rand(i + 8) * 0.22; for (const f of THREE.ShapeUtils.triangulateShape(r, [])) for (const j of [f[0], f[2], f[1]]) { rb.pos.push(r[j].x, y1, r[j].y); rb.col.push(t, t, t * 0.98) }
+    const foot = Math.min(y, ...r.map((q) => ground(q.x, q.y)))
+    if (role !== 'pit') return town.add(r, foot, y - foot + h0, i)
+    const y0 = foot - 2, h = Math.max(9, Math.min(14, h0)), y1 = y + h; let run = 0
+    r.forEach((a, j) => { const b = r[(j + 1) % r.length], l = a.distanceTo(b), e = run + l; for (const [q, yy, s] of [[a, y0, run], [a, y1, run], [b, y0, e], [b, y0, e], [a, y1, run], [b, y1, e]] as [THREE.Vector2, number, number][]) { pt.pos.push(q.x, yy, q.y); pt.uv.push(s / 7, (yy - y) / h); pt.col.push(1, 1, 1) } run = e })
+    for (const f of THREE.ShapeUtils.triangulateShape(r, [])) for (const j of [f[0], f[2], f[1]]) { rb.pos.push(r[j].x, y1, r[j].y); rb.col.push(0.5, 0.5, 0.49) }
   })
+  town.done()
   const solid3 = (b: { pos: number[]; col: number[]; uv?: number[] }, m: THREE.Material) => { if (!b.pos.length) return; const g = keep(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3)); if (b.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2)); g.computeVertexNormals(); const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; group.add(o) }
-  solid3(wb, matte(paper({ map: front, roughness: 0.9 }), 0.25)); solid3(pt, matte(paper({ map: garage, roughness: 0.8 }), 0.25)); solid3(rb, matte(paper({ roughness: 1 }), 0.05))
+  solid3(pt, clear(paper({ map: garage, roughness: 0.8 }), 0.25)); solid3(rb, clear(paper({ roughness: 1 }), 0.05))
 
   // ---- grandstands where there is open ground: at the start and outside the big stops
   const stands: [number, number, number][] = [], busy = [new Uint8Array(n), new Uint8Array(n)]
@@ -345,7 +312,7 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
     for (let x = 0; x < 64; x += 16) { const q = g.createLinearGradient(x, 0, x + 16, 0); q.addColorStop(0, '#0005'); q.addColorStop(0.18, '#fff6'); q.addColorStop(0.4, '#0000'); g.fillStyle = q; g.fillRect(x, 0, 16, 64) }
     g.fillStyle = '#0002'; g.fillRect(0, 0, 64, 1.5)
   }))
-  const crowdM = matte(keep(new THREE.MeshStandardMaterial({ map: crowd, roughness: 1, side: THREE.DoubleSide })), 0.05), dark = matte(keep(new THREE.MeshStandardMaterial({ color: '#4a4f53', roughness: 0.9, side: THREE.DoubleSide })), 0.2), roofM = matte(keep(new THREE.MeshStandardMaterial({ map: sheet, color: '#a3aaad', roughness: 0.9, side: THREE.DoubleSide })), 0.2)
+  const crowdM = clear(keep(new THREE.MeshStandardMaterial({ map: crowd, roughness: 1, side: THREE.DoubleSide })), 0.05), dark = clear(keep(new THREE.MeshStandardMaterial({ color: '#4a4f53', roughness: 0.9, side: THREE.DoubleSide })), 0.2), roofM = clear(keep(new THREE.MeshStandardMaterial({ map: sheet, color: '#a3aaad', roughness: 0.9, side: THREE.DoubleSide })), 0.2)
   for (const s of [0, 1]) {
     const g = s ? 1 : -1, list = stands.filter((q) => q[2] === s).map(([a, b]) => [a, b] as [number, number]), e = (u: number) => H(u) + roomAt(s, u) + 5
     wall(list, (u) => { const r = e(u); return [[g * r, -3, 0], [g * r, 1.9, 1]] }, dark, 4, 1, true)
@@ -357,15 +324,15 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
 
 
   // ---- trees, thick beside the road where the map has woods, scattered elsewhere
-  const kindsOf: THREE.Matrix4[][] = [[], [], [], []], q4 = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3()
+  const trees: number[][] = []
   const plant = (x: number, z: number, i: number) => {
     const t = near(x, z)
     
     if (t.i >= 0 && t.d < H(t.i) + (street ? 7 : 22)) return
     if (t.i >= 0 && t.d < H(t.i) + 48 && (busy[0][t.i] || busy[1][t.i])) return
     if (taken.has(`${Math.round(x / 12)},${Math.round(z / 12)}`)) return
-    const broad = desert || street || rand(Math.floor(x / 90) * 13 + Math.floor(z / 90) * 7) > 0.42, h = (broad ? 9 : 14) * (0.7 + rand(i + 4) * 0.75) * (desert ? 0.6 : 1)
-    kindsOf[(broad ? 2 : 0) + (rand(i + 1) > 0.5 ? 1 : 0)].push(new THREE.Matrix4().compose(new THREE.Vector3(x, ground(x, z) - 0.3, z), q4.setFromAxisAngle(UP, rand(i + 2) * 6.3).clone(), sc.set(h * 1.02, h, h * 1.02).clone()))
+    const palm = rand(i + 6) < set.palms, pine = !palm && !desert && !street && rand(Math.floor(x / 90) * 13 + Math.floor(z / 90) * 7) > 0.62, h = (palm ? 9 : pine ? 15 : 10) * (0.7 + rand(i + 4) * 0.7) * (desert && !palm ? 0.6 : 1)
+    trees.push([palm ? 2 : pine ? 1 : 0, x, ground(x, z) - 0.3, z, h, h * (palm ? 0.8 : pine ? 0.5 : 0.82 + rand(i + 8) * 0.3)])
   }
   for (let i = 0, c = 0; i < 60000 && c < 9000 / (lite ? 2 : 1); i++) { // near the road
     const u = rand(i * 3 + 1) * n, lat = (rand(i * 3 + 2) > 0.5 ? 1 : -1) * (H(u) + 16 + rand(i * 3 + 3) ** 1.6 * 190); P(u, lat, 0, v)
@@ -373,23 +340,7 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
     if (rand(i + 0.5) < odds) { plant(v.x, v.z, i); c++ }
   }
   for (let i = 0, c = 0; i < 40000 && c < (lite ? 2500 : 7000); i++) { const x = (rand(i * 2 + 0.3) - 0.5) * S, z = (rand(i * 2 + 1.3) - 0.5) * S, w = kind(x, z); if (w === 'wood' || (w === 'grass' && rand(i) < 0.04)) { plant(x, z, i); c++ } }
-  const leafM = keep(new THREE.MeshLambertMaterial({ map: leaves, alphaTest: 0.3, alphaToCoverage: true, side: THREE.DoubleSide }))
-  leafM.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;') }
-  kindsOf.forEach((list, a) => {
-    if (!list.length) return
-    const pos: number[] = [], uv: number[] = [], nor: number[] = [], ix: number[] = []
-    for (let k = 0; k < 3; k++) { const c = Math.cos((k * Math.PI) / 3) / 2, d = Math.sin((k * Math.PI) / 3) / 2, b = k * 4; for (const [s, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { pos.push(c * s, y, d * s); uv.push((a + (s + 1) / 2) / 4, y); nor.push(c * s * 0.9, 0.75, d * s * 0.9) } ix.push(b, b + 1, b + 2, b, b + 2, b + 3) }
-    const g = keep(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(ix)
-    // In blocks, so trees out of view cost nothing and only near ones are drawn into the shadow.
-    const blocks = new Map<string, THREE.Matrix4[]>()
-    for (const t of list) { const q = `${Math.floor(t.elements[12] / 260)},${Math.floor(t.elements[14] / 260)}`; (blocks.get(q) ?? blocks.set(q, []).get(q)!).push(t) }
-    let i = 0
-    for (const some of blocks.values()) {
-      const m = keep(new THREE.InstancedMesh(g, leafM, some.length)), c = new THREE.Color()
-      some.forEach((t, j) => { m.setMatrixAt(j, t); const b = 0.72 + rand(++i + a * 99) * 0.42; m.setColorAt(j, c.setRGB(b * (0.8 + rand(i + 9) * 0.2), b * 0.96, b * 0.72)) })
-      m.computeBoundingSphere(); m.castShadow = true; group.add(m)
-    }
-  })
+  plantTrees(set, group, keep, trees)
 
   // ---- start line, grid boxes and gantry
   const pb = bag(), s0 = run.start / ds, m = (x: number) => x / ds
@@ -403,7 +354,7 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
     box(0, 0.18, l - 1.25, l + 1.25); box(0, 1.8, l - 1.25, l - 1.1); box(0, 1.8, l + 1.1, l + 1.25)
   }
   finish(pb, white)
-  const solid = matte(keep(new THREE.MeshStandardMaterial({ color: '#2b2f32', roughness: 0.8 })), 0.3), red = matte(keep(new THREE.MeshStandardMaterial({ color: '#c01a0c', roughness: 0.8 })), 0.3)
+  const solid = clear(keep(new THREE.MeshStandardMaterial({ color: '#2b2f32', roughness: 0.8 })), 0.3), red = clear(keep(new THREE.MeshStandardMaterial({ color: '#c01a0c', roughness: 0.8 })), 0.3)
   const face = (o: THREE.Object3D, u: number) => { const a = P(u - 0.5, 0, 0), b = P(u + 0.5, 0, 0); o.rotation.y = Math.atan2(b.x - a.x, b.z - a.z) }
   const gate = new THREE.Group(), rs = H(s0) + roomAt(0, s0) + 0.9, rr = H(s0) + roomAt(1, s0) + 0.9
   const block = (w: number, h: number, d: number, x: number, y: number, mt: THREE.Material, z = 0) => { const q = new THREE.Mesh(keep(new THREE.BoxGeometry(w, h, d)), mt); q.position.set(x, y, z); q.castShadow = true; gate.add(q) }
@@ -443,14 +394,17 @@ export async function makeLapWorld(id: string, place: Place, kinds: Uint8Clamped
 
   // ---- car
   group.add(model.car)
-  const { here, update } = makeDriver({
-    run, model, sun, SUN, uOf, ds, lineAt: (u, h, out) => P(u, cubic(p.off, u), h, out), bend: (u) => cubic(p.lk, u), slope: (u) => cubic(slope, u),
-    city: street,
-  })
+  const lineAt = (u: number, h: number, out: THREE.Vector3) => P(u, cubic(p.off, u), h, out), slopeAt = (u: number) => cubic(slope, u)
+  const { here, update, use, flaps, film } = makeDriver({ run, model, sun, SUN, ds, lineAt, bend: (u) => cubic(p.lk, u), slope: slopeAt, city: street })
 
+  const go: typeof update = (t, dt, spin, cam, wide) => { const r = update(t, dt, spin, cam, wide); set.aim(model.car, cam, dt); return r }
   return {
-    group, run, real, measured: false as boolean, path: p, line, kerbs, here, update,
+    group, model, lineAt, slopeAt, use,
+    /** The road's edges at a path position, sideways from the racing line. */ sides: (u: number): [number, number] => { const o = cubic(p.off, u), w = H(u); return [-w - o, w - o] },
+    flaps, film, run, real, measured: false as boolean, path: p, line, kerbs, here, update: go,
     dispose() { bin.forEach((x) => x.dispose()) },
   }
 }
-export type LapWorld = Awaited<ReturnType<typeof makeLapWorld>>
+/** `rivals` holds every car when several laps are compared, and `span` how long the film runs. */
+export type LapWorld = Awaited<ReturnType<typeof makeLapWorld>> & { rivals?: Rival[]; span?: number }
+export type Rival = { lap: RealLap; color: string; solid: boolean }

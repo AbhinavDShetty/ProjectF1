@@ -2,7 +2,7 @@
 export type RealLap = {
   time: number; sectors: (number | null)[]; trap: number | null; year: number; session: string; date: string; tyre: string | null
   code: string; name: string; number: number; team: string; color: string; start: number
-  s: number[]; v: number[]; gear: number[]; thr: number[]; brk: number[]; rpm: number[]
+  s: number[]; v: number[]; gear: number[]; thr: number[]; brk: number[]; rpm: number[]; /** Share of the lap the feed had nothing for. */ est?: number
 }
 export type LapFile = { length: number; half: number; line: number[]; lap: RealLap | null }
 /** A lap sampled every 0.1 s, from telemetry or from the simulator. */

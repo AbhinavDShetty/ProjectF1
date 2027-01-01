@@ -61,11 +61,10 @@ export function Calendar() {
   const [pick, setPick] = useState<number | null>(null)
   const year = pick ?? next.data?.year
   const { data, error } = useApi<{ years: number[]; races: Race[] }>(year ? `/calendar/${year}` : null)
-  const [sel, setSel] = useState<number | null>(null)
-  const races = data?.races ?? []
-  const up = races.findIndex((r) => !r.done)
-  const i = sel ?? (up < 0 ? races.length - 1 : up)
-  const r = races[i]
+  const [sel, setSel] = useState<number | null>(null), list = useRef<HTMLOListElement>(null)
+  const races = data?.races ?? [], next1 = races.findIndex((r) => !r.done)
+  // Bring the opened race to the top: one above it may just have closed.
+  useEffect(() => { if (sel != null) list.current?.children[sel]?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) }, [sel])
   return (
     <>
       <PageHead title={`${year ?? ''} calendar`}>
@@ -73,25 +72,28 @@ export function Calendar() {
         {data && <Alerts year={year!} />}
       </PageHead>
       <div className="wrap">
-        {!r ? <Status error={error ?? next.error} what="the calendar" /> : <>
-          <TrackPanel c={r.circuit} race={r} list={races.map((x) => x.circuit)} onPick={setSel} />
-          <div className="sessions"><h2>{r.name}</h2>
-            <ul>{r.sessions.map((s) => <li key={s.name}><span>{s.name}</span><b>{day(s.start, { weekday: 'short', day: 'numeric', month: 'short' })}, {new Date(s.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b></li>)}</ul>
-            <p className="note">Times are in your time zone.</p>
-          </div>
-          <ol className="rows">
+        {!races.length ? <Status error={error ?? next.error} what="the calendar" /> : (
+          <ol className="rows" ref={list}>
             {races.map((x, n) => (
-              <li key={x.round} className={(x.done ? 'done' : '') + (n === i ? ' sel' : '')}>
-                <button onClick={() => { setSel(n); document.querySelector('.stage')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}>
+              <li key={x.round} className={(x.done ? 'done' : '') + (n === sel ? ' sel' : '') + (n === next1 ? ' upnext' : '')}>
+                <button aria-expanded={n === sel} aria-controls={`race-${x.round}`} onClick={() => setSel(n === sel ? null : n)}>
                   <span className="rn">{String(x.round).padStart(2, '0')}</span>
-                  <span className="rt">{x.short} <Flag cc={x.circuit.cc} name={x.circuit.country} />{x.sprint && <small>Sprint</small>}</span>
+                  <span className="rt">{x.short} <Flag cc={x.circuit.cc} name={x.circuit.country} />{x.sprint && <small>Sprint</small>}{n === next1 && <small>Next race</small>}</span>
                   <span className="rd">{day(x.start)}</span>
                   <span className="rw">{x.winner ? <><i className="chip" style={{ background: x.winner.color }} />{x.winner.name}</> : x.circuit.name}</span>
+                  <i className="chev" aria-hidden />
                 </button>
+                {n === sel && <div className="opened" id={`race-${x.round}`}>
+                  <TrackPanel c={x.circuit} race={x} list={races.map((r) => r.circuit)} races={races} onPick={setSel} />
+                  <div className="sessions"><h2>{x.name}</h2>
+                    <ul>{x.sessions.map((s) => <li key={s.name}><span>{s.name}</span><b>{day(s.start, { weekday: 'short', day: 'numeric', month: 'short' })}, {new Date(s.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b></li>)}</ul>
+                    <p className="note">Times are in your time zone.</p>
+                  </div>
+                </div>}
               </li>
             ))}
           </ol>
-        </>}
+        )}
       </div>
     </>
   )
@@ -235,7 +237,7 @@ export function TrackPage() {
   if (climb != null) nums.push(['Height difference', climb, 0, 'm'])
   return (
     <>
-      <div className="wrap"><TrackPanel c={c} photo={false} lead /></div>
+      <div className="wrap"><TrackPanel c={c} lead /></div>
       <div className="kerb" aria-hidden />
       <section className="chalk"><dl className="wrap statline">{nums.map(([k, v, d, u]) => <div key={k}><dt>{k}</dt><dd>{d ? v.toFixed(d) : <Count to={Math.round(v)} />}{u && <i>{u}</i>}</dd></div>)}</dl></section>
       <div className="wrap band">

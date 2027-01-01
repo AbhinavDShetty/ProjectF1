@@ -1,0 +1,89 @@
+import type { RealLap } from './lap'
+import type { Lap, Session, TelDriver, Trace } from './tel'
+
+/** One lap someone picked, with its telemetry. */
+export type Picked = { session: Session; driver: TelDriver; lap: Lap; trace: Trace }
+export type Line = { x: ArrayLike<number>; z: ArrayLike<number>; step: number }
+
+const smooth = (a: number[], sigma: number) => {
+  const w = Math.ceil(sigma * 3), k = Array.from({ length: w * 2 + 1 }, (_, i) => Math.exp(-((i - w) ** 2) / (2 * sigma * sigma)))
+  return a.map((_, i) => { let s = 0, n = 0; for (let j = -w; j <= w; j++) { const q = k[j + w]; s += q * a[Math.max(0, Math.min(a.length - 1, i + j))]; n += q } return s / n })
+}
+const between = (xs: number[], ys: number[], x: number) => {
+  let a = 0, b = xs.length - 1
+  while (b - a > 1) { const m = (a + b) >> 1; if (xs[m] <= x) a = m; else b = m }
+  return ys[a] + (ys[b] - ys[a]) * Math.max(0, Math.min(1, (x - xs[a]) / (xs[b] - xs[a] || 1)))
+}
+
+/** Metres from the line at each sample. Wheel speed gives smooth motion; the car's measured position stops it drifting. */
+function place(line: Line, trace: Trace, start: number | null) {
+  const n = line.x.length, L = n * line.step, D = trace.d[trace.d.length - 1], m = trace.d.length, wrap = (i: number) => ((i % n) + n) % n
+  if (D / L < 0.93 || D / L > 1.07) throw new Error('does not cover this track')
+  const s0 = trace.d.map((d) => (d * L) / D), px = trace.x, pz = trace.y.map((y) => -y)
+  const spot = (s: number): [number, number] => { const u = s / line.step, i = Math.floor(u), f = u - i, a = wrap(i), b = wrap(i + 1); return [line.x[a] + (line.x[b] - line.x[a]) * f, line.z[a] + (line.z[b] - line.z[a]) * f] }
+  // Turn, scale and shift (never mirror) that lays the measured positions on the line, by least squares.
+  const lay = (to: [number, number][], each = 1) => {
+    let c = 0, ax = 0, az = 0, bx = 0, bz = 0
+    for (let j = 0; j < m; j += each) { c++; ax += px[j]; az += pz[j]; bx += to[j][0]; bz += to[j][1] }
+    ax /= c; az /= c; bx /= c; bz /= c
+    let re = 0, im = 0, q = 0
+    for (let j = 0; j < m; j += each) { const x = px[j] - ax, z = pz[j] - az, X = to[j][0] - bx, Z = to[j][1] - bz; re += x * X + z * Z; im += x * Z - z * X; q += x * x + z * z }
+    re /= q; im /= q
+    const at = (j: number): [number, number] => { const x = px[j] - ax, z = pz[j] - az; return [bx + re * x - im * z, bz + im * x + re * z] }
+    let err = 0
+    for (let j = 0; j < m; j += each) { const w = at(j); err += Math.hypot(w[0] - to[j][0], w[1] - to[j][1]) }
+    return { at, err: err / c }
+  }
+  if (start == null) { // no start line on this map: try every place for it
+    let best = Infinity
+    for (let s = 0; s < L; s += 15) { const e = lay(s0.map((d) => spot(d + s)), 4).err; if (e < best) { best = e; start = s } }
+  }
+  const from = start!
+  let prog = s0, fit = lay(s0.map((d) => spot(from + d)))
+  for (let k = 0; k < 12; k++) {
+    const reach = k < 4 ? 90 : 45
+    prog = prog.map((g, j) => {
+      const [x, z] = fit.at(j), mid = Math.round((from + g) / line.step), w = Math.ceil(reach / line.step)
+      let best = Infinity, out = g
+      for (let i = mid - w; i < mid + w; i++) {
+        const a = wrap(i), b = wrap(i + 1), dx = line.x[b] - line.x[a], dz = line.z[b] - line.z[a], f = Math.max(0, Math.min(1, ((x - line.x[a]) * dx + (z - line.z[a]) * dz) / (dx * dx + dz * dz || 1)))
+        const e = (x - line.x[a] - dx * f) ** 2 + (z - line.z[a] - dz * f) ** 2
+        if (e < best) { best = e; out = (i + f) * line.step - from }
+      }
+      return out
+    })
+    fit = lay(prog.map((g) => spot(from + g)))
+  }
+  if (fit.err > 12) throw new Error('does not match this track')
+  // Positions arrive a moment late, which shows as a gap that grows with speed. Take that share out.
+  const gap = prog.map((g, j) => g - s0[j]), v = trace.v.map((x) => x / 3.6), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length, gm = mean(gap), vm = mean(v)
+  const late = Math.max(-0.6, Math.min(0.2, gap.reduce((a, g, j) => a + (g - gm) * (v[j] - vm), 0) / (v.reduce((a, x) => a + (x - vm) ** 2, 0) || 1)))
+  const soft = smooth(gap.map((g, j) => g - late * v[j]), 6), T = trace.t[m - 1]
+  let top = 0
+  return { start: from, err: fit.err, late, s: soft.map((g, j) => (top = Math.max(top, Math.min(L, s0[j] + g - soft[0] - (soft[m - 1] - soft[0]) * (trace.t[j] / T))))) }
+}
+
+/**
+ * Puts laps from any sessions on one circuit, all starting at the same line. Where official sector times exist,
+ * every car is made to cross the two sector lines at the same place, so the gaps there are exact.
+ */
+export function fitLaps(line: Line, start: number | null, all: Picked[]): { laps: RealLap[]; spread: number[] } {
+  const L = line.x.length * line.step, rows: ReturnType<typeof place>[] = []
+  for (const p of all) {
+    try { rows.push(place(line, p.trace, start ?? rows[0]?.start ?? null)) }
+    catch (e) { throw new Error(`The data for ${p.driver.name}, lap ${p.lap.n}, ${(e as Error).message}. Pick another lap.`) }
+  }
+  const marks = all.map((p, i) => { const [a, b] = p.lap.s; return a && b ? [between(p.trace.t, rows[i].s, a), between(p.trace.t, rows[i].s, a + b)] : null })
+  const have = marks.filter((m) => !!m), mid = [0, 1].map((k) => have.reduce((a, m) => a + m[k], 0) / (have.length || 1))
+  const spread = [0, 1].map((k) => Math.max(0, ...have.map((m) => Math.abs(m[k] - mid[k]))))
+  const laps = all.map((p, i): RealLap => {
+    const { trace: q, lap, driver: d, session: w } = p, m = marks[i], t = q.t
+    const s = m && Math.max(...spread) < 80 ? rows[i].s.map((x) => between([0, m[0], m[1], L], [0, mid[0], mid[1], L], x)) : rows[i].s
+    const grid = Array.from({ length: Math.floor(lap.t! * 10) + 1 }, (_, j) => j / 10), flow = (c: number[]) => grid.map((x) => between(t, c, x)), hold = (c: number[]) => grid.map((x) => c[Math.min(c.length - 1, Math.floor(x * 5 + 1e-6))])
+    return {
+      time: lap.t!, sectors: lap.s, trap: lap.trap, year: w.year, session: w.name, date: '', tyre: lap.tyre, code: d.code, name: d.name, number: d.number, team: d.team, color: d.color, start: rows[i].start,
+      s: flow(s), v: flow(q.v), gear: hold(q.gear), thr: flow(q.thr), brk: hold(q.brk), rpm: flow(q.rpm), est: q.est ? q.est.reduce((m, e) => m + e, 0) / q.est.length : 0,
+    }
+  })
+  return { laps, spread }
+}

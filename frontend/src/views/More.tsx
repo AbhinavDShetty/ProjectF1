@@ -156,8 +156,11 @@ export function Credits() {
       <PageHead title="Photo credits"><p>Historic driver and circuit photos come from Wikimedia Commons, under the licences below. Pictures of current drivers and cars are from formula1.com and belong to Formula 1.</p></PageHead>
       <section className="wrap band"><h2>3D scenes</h2><ul className="credits">
         <li><a href="https://sketchfab.com/3d-models/ea3bde709b1e4dc9b0ec8557d106ed42" target="_blank" rel="noreferrer">F1 2026 concept car</a> Qvist_Designs, CC BY 4.0. Split into parts by BadCodesGG; painted, given a driver and moving wings here.</li>
+        <li>Team colours on the cars seen from above and in the lap view are taken from the official car pictures of 2023 to 2026 on formula1.com and belong to the teams and Formula 1. Wing lettering and some race numbers are redrawn.</li>
+        <li>Straight mode zones and overtake points come from the FIA circuit maps of 2026. DRS zones are read from <a href="https://openf1.org" target="_blank" rel="noreferrer">OpenF1</a> car data of 2025 and 2024 qualifying, and corner numbers from <a href="https://multiviewer.app" target="_blank" rel="noreferrer">MultiViewer</a>. Where a straight mode zone ends is mostly read from the braking point of a measured lap.</li>
         <li><a href="https://polyhaven.com" target="_blank" rel="noreferrer">Sky, asphalt, grass, gravel, concrete and trees</a> Poly Haven, CC0</li>
         <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">Roads, buildings, woods and water</a> OpenStreetMap contributors, ODbL</li>
+        <li><a href="https://s2maps.eu" target="_blank" rel="noreferrer">Ground colours on the aerial maps</a> Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 and 2017), CC BY 4.0. Colours adjusted here.</li>
       </ul></section>
       <div className="wrap">{!data ? <Status error={error} what="credits" /> : (['circuits', 'drivers'] as const).map((k) => <section key={k} className="band"><h2>{k === 'circuits' ? 'Tracks' : 'Drivers'}</h2><ul className="credits">{data[k].map((c) => <li key={c.page + c.name}><a href={c.page} target="_blank" rel="noreferrer">{c.name}</a> {c.author}, {c.license || 'see source'}</li>)}</ul></section>)}</div>
     </>

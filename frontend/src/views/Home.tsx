@@ -4,6 +4,7 @@ import { Link } from '../ui/Link'
 import { Article, day, Driver, pct, Pick, Prediction, Race, useApi } from '../api'
 import { Bar, Countdown, Letters, DriverCard, favourite, Img, Status, TrackPanel, useTitle } from '../ui/bits'
 import Daily from '../ui/Daily'
+import Wall from '../ui/Wall'
 import { Story } from './More'
 
 const css = (o: Record<string, string | number>) => o as React.CSSProperties
@@ -47,8 +48,6 @@ function Hero({ race, top }: { race: Race; top: Pick[] }) {
   )
 }
 
-const TRACE = 'M0 34 C20 30 34 12 60 10 S92 8 98 58 S120 70 136 40 S176 12 206 12 S236 14 242 50 S262 54 280 30 S320 10 350 9 S372 12 378 62 S400 72 420 44 S460 14 500 12'
-
 export default function Home() {
   useTitle('F1 predictions and live timing')
   const p = useApi<Prediction>('/prediction')
@@ -70,14 +69,7 @@ export default function Home() {
       <Hero race={race} top={top} />
       <div className="ticker" aria-hidden><div>{[0, 1].map((k) => <span key={k}>{top.map((d) => <i key={d.id} style={css({ '--team': d.team.color })}><b>{d.code}</b>{pct(d.win)}</i>)}</span>)}</div></div>
 
-      <section className="wrap band bento" aria-label="What you can do here">
-        <Link href={`/tracks/${race.circuit.id}#fly`} className="b-fly"><img src="/world/fly.webp" alt="" width={1600} height={900} loading="lazy" decoding="async" /><div><h2>Ride above a lap of {race.short}</h2><p>Follow a real qualifying lap from the helicopter, with speed, gears and pedals from the car.</p><span className="slant">Fly a lap</span></div></Link>
-        <Link href="/live" className="b-live"><h3>Live timing</h3><p>Gaps, tyres and win chances while the race runs. Replays when it doesn't.</p><ol className="minitower" aria-hidden>{top.slice(0, 5).map((d, k) => <li key={d.id} style={css({ '--team': d.team.color, '--k': k })}><b>{k + 1}</b>{d.code}<i /></li>)}</ol></Link>
-        <Link href="/telemetry" className="b-tel"><h3>Telemetry</h3><p>Put any two laps since 2023 side by side.</p><svg viewBox="0 0 500 80" preserveAspectRatio="none" aria-hidden><path d={TRACE} /><path d={TRACE} className="two" pathLength={100} /></svg></Link>
-        <Link href="/car-lab" className="b-lab"><h3>Car lab</h3><p>More wing or more power? Change the car and time it.</p><span className="dials" aria-hidden>{[72, 40, 88, 55].map((v, k) => <i key={k} style={css({ '--v': v / 100, '--k': k })} />)}</span></Link>
-        <Link href="/what-if" className="b-what"><h3>What if</h3><p>Change one result in any season since 1991 and see who becomes champion.</p><span className="swapper" aria-hidden>{['P1', 'P2', 'P3'].map((x, k) => <i key={x} style={css({ '--k': k })}>{x}</i>)}</span></Link>
-        <Link href="/compare" className="b-comp"><h3>Compare</h3><p>Two careers, every number, head to head.</p><span className="duo" aria-hidden>{top.slice(0, 2).map((d) => <i key={d.id} style={css({ '--team': d.team.color })}>{d.code}</i>)}</span></Link>
-      </section>
+      <Wall race={race} top={top} />
 
       <section className="chalk">
         <div className="wrap split">
@@ -95,11 +87,11 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="wrap band"><Daily /></section>
+      <div className="wrap band"><Daily /></div>
 
       <section className="wrap band">
         <div className="bandhead"><h2>The {race.year} tracks</h2><Link className="mini" href="/calendar">Full calendar</Link></div>
-        {races ? <TrackPanel c={races[at].circuit} race={races[at]} list={races.map((r) => r.circuit)} onPick={setI} /> : <Status error={cal.error} what="the calendar" />}
+        {races ? <TrackPanel c={races[at].circuit} race={races[at]} list={races.map((r) => r.circuit)} races={races} onPick={setI} /> : <Status error={cal.error} what="the calendar" />}
       </section>
 
       <section className="band">
