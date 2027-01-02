@@ -25,6 +25,9 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts.place_laps import lap_on  # noqa: E402
+
 PUBLIC = Path(__file__).parents[2] / "frontend/public"
 LOCAL = PUBLIC / "local/tracks"
 NEAR = 110.0  # metres beside the lap that are read at all
@@ -1482,8 +1485,9 @@ def measure(cid):
     y0 = float(np.floor(LH.min()))
     LH = np.round((LH - y0) * 100).astype("<i2")
     r3 = lambda a, k=3: [round(float(v), k) for v in a]  # noqa: E731
+    lap = lap_on(cid, t["x"], t["z"], t["step"], t["gate"])
     head = dict(step=B.step, x=r3(B.x), y=r3(B.y), z=r3(B.z), reach=[r3(a, 2) for a in lim], ribbon=dict(span=SPAN, across=ACROSS, along=ALONG / 2),
-                line=dict(step=t["step"], x=t["x"], y=t["y"], z=t["z"], slope=t["slope"], gate=t["gate"], start=t["start"], s=t["s"]),
+                line=dict(step=t["step"], x=t["x"], y=t["y"], z=t["z"], slope=t["slope"], gate=t["gate"], start=lap[1] if lap else t["gate"], s=lap[0] if lap else None),
                 land=dict(x=float(land.lo[0]), z=float(land.lo[1]), q=land.q, y=y0), palette=pal.rows, leaf=foliage(M, roles), paint=lines, kerbs=kerb, walls=walls, slabs=slabs, posts=masts)
     diff = lambda a: np.diff(a, axis=0, prepend=np.zeros((1, a.shape[1]), a.dtype)).astype(a.dtype)  # noqa: E731
     wd = np.zeros((0, 5), "<f4") if not len(wood) else np.asarray(wood)

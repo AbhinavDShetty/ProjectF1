@@ -101,7 +101,7 @@ Telemetry comparison, race pace, a car lab and a tech page sit under "Engineerin
 throttle and brakes are measured. Tracks without car data use the simulator in `frontend/src/lib/lap.ts`, a point-mass model fitted to real
 2026 laps (typically within about 4%), and say so.
 
-The 24 circuits in `frontend/src/lib/measured.ts` are rebuilt from measurements. `backend/scripts/measure_tracks.py` drops rays on a full-size
+The 23 circuits in `frontend/src/lib/measured.ts` are rebuilt from measurements. `backend/scripts/measure_tracks.py` drops rays on a full-size
 reference model, like a laser survey, and writes numbers to `frontend/public/survey/<id>.bin` (about 0.5 MB each): road width and height, every
 kerb with its profile and painted blocks, lines, run-off, barriers, fences, buildings, posts and trees. It copies no models or pictures. Very large words painted on run-off areas survive only as rough coloured shapes in the ground map.
 `frontend/src/lib/trackWorld.ts` draws the scene from those numbers with our own simple surfaces. Other tracks are drawn from the map
@@ -115,7 +115,14 @@ buildings, woods and heights from the map. What hangs between the camera and the
 
 OpenF1's car data has gaps. `backend/app/feed.py` repairs them for the telemetry page and for Fly a lap: "104" (no reading) is not read as full throttle
 or braking, repeated rows are dropped, and long silences are filled from the car's position. Those stretches are labelled as estimates on the site.
+A new row comes about four times a second, so the moment the brakes come on is worked out from how the speed falls, not taken from the first row that says so.
 Raise `VERSION` in `backend/app/telemetry.py` after changing a repair, so stored laps are made again.
+
+### Where the car is on the road
+
+A lap is laid on the road by the car's own positions, never by making its slow points meet the corners: `backend/app/follow.py` for the
+bundled laps and `frontend/src/lib/fit.ts` for ghosts, which also makes every lap begin on the same line. After new laps or a new survey run
+`place_laps.py`. It warns when a survey has another layout than the one driven. Singapore's has the corners removed in 2023, so that circuit is drawn from the map.
 
 ### The car
 
@@ -150,6 +157,7 @@ cd backend
 ..\.venv\Scripts\python scripts\build_gallery.py merge  # refetch the photos listed in scripts/photo_picks.json
 ..\.venv\Scripts\python scripts\build_scenes.py        # 3D tracks that are missing, or name one to rebuild it
 ..\.venv\Scripts\python scripts\build_laps.py          # fastest laps that are missing, or name a track to look again
+..\.venv\Scripts\python scripts\place_laps.py          # put those laps on the surveyed roads
 ..\.venv\Scripts\python scripts\build_zones.py         # straight mode, DRS and sectors, after new laps
 ```
 
