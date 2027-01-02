@@ -1,4 +1,4 @@
 # Only needed to rebuild the 3D scenes
-pillow>=11
-shapely>=2.0
-scipy>=1.13
+pillow>=13.0.0
+shapely>=2.2.0
+scipy>=1.18.1
