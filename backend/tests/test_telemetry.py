@@ -17,6 +17,8 @@ def test_lap_is_complete(api):
     best = min((x for x in ant["laps"] if x["t"]), key=lambda x: x["t"])
     assert best["t"] == 72.051 and abs(sum(best["s"]) - best["t"]) < 0.01
     t = api.get(f"/api/telemetry/lap/11295/12/{best['n']}").json()
+    on = t.pop("on")  # from and to of every time the brake was used; all else has one value per moment
+    assert 8 < len(on) < 20 and all(0 <= a < b <= best["t"] for a, b in on) and all(x[1] <= y[0] for x, y in zip(on, on[1:]))
     assert len({len(v) for v in t.values()}) == 1 and t["t"][-1] == best["t"]
     assert 3100 < t["d"][-1] < 3500  # Monaco is 3.337 km
     assert set(t["brk"]) == {0, 1} and max(t["gear"]) <= 8 and min(t["v"]) < 60 < 270 < max(t["v"])

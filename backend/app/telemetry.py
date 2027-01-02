@@ -14,7 +14,7 @@ from .store import q as rows
 
 FOLDER = CACHE / "tel"
 FIRST = 2023
-VERSION = 5  # raise this when the stored shape or the repairs change, so old files are not read again
+VERSION = 6  # raise this when the stored shape or the repairs change, so old files are not read again
 SETTLED = dt.timedelta(hours=3)
 _locks, _years, _fresh = {}, {}, {}
 
@@ -179,7 +179,7 @@ async def trace(key, number, lap):
         known = await road(key, s["year"]) if sparse(loc) else None
         x, y, z = along(t, v, loc, known) if known else (np.interp(t, loc[:, 0], loc[:, c]) for c in (1, 2, 3))
         return {"t": t.round(3).tolist(), "d": dist.round(1).tolist(), "v": v.round(1).tolist(), "thr": r["thr"].round().astype(int).tolist(),
-                "brk": r["brk"].tolist(), "gear": r["gear"].tolist(), "rpm": r["rpm"].round().astype(int).tolist(),
+                "brk": r["brk"].tolist(), "on": [[round(a, 2), round(b, 2)] for a, b in r["on"]], "gear": r["gear"].tolist(), "rpm": r["rpm"].round().astype(int).tolist(),
                 # 10, 12 and 14 mean the DRS flap is open. 2026 cars do not report a wing state.
                 "drs": np.isin([c["drs"] or 0 for c in car], (10, 12, 14))[last].astype(int).tolist(),
                 "x": x.round(1).tolist(), "y": y.round(1).tolist(), "z": z.round(1).tolist(), "est": r["est"].tolist()}

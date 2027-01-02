@@ -55,12 +55,27 @@ function place(line: Line, trace: Trace, start: number | null) {
     fit = lay(prog.map((g) => spot(from + g)))
   }
   if (fit.err > 12) throw new Error('does not match this track')
-  // Positions arrive a moment late, which shows as a gap that grows with speed. Take that share out.
-  const gap = prog.map((g, j) => g - s0[j]), v = trace.v.map((x) => x / 3.6), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length, gm = mean(gap), vm = mean(v)
-  const late = Math.max(-0.6, Math.min(0.2, gap.reduce((a, g, j) => a + (g - gm) * (v[j] - vm), 0) / (v.reduce((a, x) => a + (x - vm) ** 2, 0) || 1)))
+  // Positions and speeds run on clocks that differ by up to a few tenths, which shows as a gap that follows the speed up and down.
+  // Only the quick changes count: wheel speed drifts too, but slowly.
+  const gap = prog.map((g, j) => g - s0[j]), v = trace.v.map((x) => x / 3.6), quick = (a: number[]) => { const b = smooth(a, 20); return a.map((x, i) => x - b[i]) }, dg = quick(gap), dv = quick(v)
+  const late = Math.max(-0.6, Math.min(0.6, dg.reduce((a, g, j) => a + g * dv[j], 0) / (dv.reduce((a, x) => a + x * x, 0) || 1)))
   const soft = smooth(gap.map((g, j) => g - late * v[j]), 6), T = trace.t[m - 1]
   let top = 0
-  return { start: from, err: fit.err, late, s: soft.map((g, j) => (top = Math.max(top, Math.min(L, s0[j] + g - soft[0] - (soft[m - 1] - soft[0]) * (trace.t[j] / T))))) }
+  // `off` is where the car really was when its lap began, against the place asked for.
+  return { start: from, off: soft[0], s: soft.map((g, j) => (top = Math.max(top, Math.min(L, s0[j] + g - soft[0] - (soft[m - 1] - soft[0]) * (trace.t[j] / T))))) }
+}
+
+/** The lap as its clock should have had it: `d` seconds of the recording moved, so that it begins on the line. */
+function shift(row: { s: number[] }, q: Trace, d: number, L: number) {
+  const T = q.t[q.t.length - 1], on = q.on ?? null
+  const at = (c: number[], t: number) => between(q.t, c, t)
+  // Before the first and after the last moment of the recording the car runs on at the speed it had.
+  const s = q.t.map((t) => { const u = t + d, e = u < 0 ? (u * q.v[0]) / 3.6 : u > T ? ((u - T) * q.v[q.v.length - 1]) / 3.6 : 0; return at(row.s, u) + e }), a = s[0], b = s[s.length - 1]
+  return {
+    s: s.map((x) => Math.max(0, Math.min(L, ((x - a) * L) / (b - a)))), v: q.t.map((t) => at(q.v, t + d)), thr: q.t.map((t) => at(q.thr, t + d)), rpm: q.t.map((t) => at(q.rpm, t + d)),
+    braking: (t: number) => (on ? on.some(([x, y]) => t + d >= x && t + d < y) : !!q.brk[Math.max(0, Math.min(q.brk.length - 1, Math.round((t + d) * 5)))]),
+    gear: (t: number) => q.gear[Math.max(0, Math.min(q.gear.length - 1, Math.floor((t + d) * 5 + 1e-6)))],
+  }
 }
 
 /**
@@ -73,16 +88,20 @@ export function fitLaps(line: Line, start: number | null, all: Picked[]): { laps
     try { rows.push(place(line, p.trace, start ?? rows[0]?.start ?? null)) }
     catch (e) { throw new Error(`The data for ${p.driver.name}, lap ${p.lap.n}, ${(e as Error).message}. Pick another lap.`) }
   }
-  const marks = all.map((p, i) => { const [a, b] = p.lap.s; return a && b ? [between(p.trace.t, rows[i].s, a), between(p.trace.t, rows[i].s, a + b)] : null })
+  // The timing clock and the car's clock differ by up to half a second from lap to lap, which would put a car's braking and its
+  // corners tens of metres from everybody else's. All of them crossed the same line, so that is where each lap is made to begin.
+  const offs = rows.map((r) => r.off).sort((a, b) => a - b), line0 = (offs[(offs.length - 1) >> 1] + offs[offs.length >> 1]) / 2, from = (((rows[0].start + line0) % L) + L) % L
+  const moved = rows.map((r, i) => shift(r, all[i].trace, Math.max(-0.6, Math.min(0.6, ((line0 - r.off) / Math.max(20, all[i].trace.v[0] / 3.6)))), L))
+  const marks = all.map((p, i) => { const [a, b] = p.lap.s; return a && b ? [between(p.trace.t, moved[i].s, a), between(p.trace.t, moved[i].s, a + b)] : null })
   const have = marks.filter((m) => !!m), mid = [0, 1].map((k) => have.reduce((a, m) => a + m[k], 0) / (have.length || 1))
   const spread = [0, 1].map((k) => Math.max(0, ...have.map((m) => Math.abs(m[k] - mid[k]))))
   const laps = all.map((p, i): RealLap => {
-    const { trace: q, lap, driver: d, session: w } = p, m = marks[i], t = q.t
-    const s = m && Math.max(...spread) < 80 ? rows[i].s.map((x) => between([0, m[0], m[1], L], [0, mid[0], mid[1], L], x)) : rows[i].s
-    const grid = Array.from({ length: Math.floor(lap.t! * 10) + 1 }, (_, j) => j / 10), flow = (c: number[]) => grid.map((x) => between(t, c, x)), hold = (c: number[]) => grid.map((x) => c[Math.min(c.length - 1, Math.floor(x * 5 + 1e-6))])
+    const { trace: q, lap, driver: d, session: w } = p, r = moved[i], m = marks[i], t = q.t
+    const s = m && Math.max(...spread) < 80 ? r.s.map((x) => between([0, m[0], m[1], L], [0, mid[0], mid[1], L], x)) : r.s
+    const grid = Array.from({ length: Math.floor(lap.t! * 10) + 1 }, (_, j) => j / 10), flow = (c: number[]) => grid.map((x) => between(t, c, x))
     return {
-      time: lap.t!, sectors: lap.s, trap: lap.trap, year: w.year, session: w.name, date: '', tyre: lap.tyre, code: d.code, name: d.name, number: d.number, team: d.team, color: d.color, start: rows[i].start,
-      s: flow(s), v: flow(q.v), gear: hold(q.gear), thr: flow(q.thr), brk: hold(q.brk), rpm: flow(q.rpm), est: q.est ? q.est.reduce((m, e) => m + e, 0) / q.est.length : 0,
+      time: lap.t!, sectors: lap.s, trap: lap.trap, year: w.year, session: w.name, date: '', tyre: lap.tyre, code: d.code, name: d.name, number: d.number, team: d.team, color: d.color, start: from,
+      s: flow(s), v: flow(r.v), gear: grid.map(r.gear), thr: flow(r.thr), brk: grid.map((x) => +r.braking(x + 0.05)), rpm: flow(r.rpm), est: q.est ? q.est.reduce((m, e) => m + e, 0) / q.est.length : 0,
     }
   })
   return { laps, spread }

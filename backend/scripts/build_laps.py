@@ -21,7 +21,8 @@ from scipy.sparse import csr_matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import CACHE, OPENF1, ROOT, USER_AGENT  # noqa: E402
-from app.feed import clean  # noqa: E402
+from app.feed import clean, moved  # noqa: E402
+from app.follow import follow  # noqa: E402
 from scripts.build_data import rows  # noqa: E402
 
 RAW = CACHE / "fast"
@@ -97,13 +98,16 @@ def fetch(cid, year, sessions):
         v = np.interp(np.arange(0, dur, 0.25), tc, [x["speed"] or 0 for x in car]) / 3.6
         if np.abs(np.diff(v)).max() / 0.25 > 65:
             continue
+        rows_ = [[(ts(x["date"]) - a).total_seconds(), x["speed"], x["n_gear"], x["throttle"], x["brake"], x["rpm"]] for x in car]
+        places_ = [[(ts(x["date"]) - a).total_seconds(), x["x"], x["y"], x["z"]] for x in loc]
+        if clean(grid, rows_, [[t, x / 10, y / 10] for t, x, y, _ in places_])["est"].mean() > 0.04:
+            continue  # the feed went silent: a lap a few hundredths slower that was really measured is worth more
         who = next(iter(get(f"drivers?session_key={k}&driver_number={n}")), {})
         stint = [x for x in get(f"stints?session_key={k}&driver_number={n}") if x["lap_start"] <= lap["lap_number"] <= (x["lap_end"] or 999)]
         (RAW / f"{cid}.json").write_text(json.dumps({
             "year": year, "session": s["session_name"], "date": s["date_start"][:10], "key": k, "lap": lap, "driver": who,
             "tyre": stint[0]["compound"] if stint else None,
-            "car": [[(ts(x["date"]) - a).total_seconds(), x["speed"], x["n_gear"], x["throttle"], x["brake"], x["rpm"]] for x in car],
-            "loc": [[(ts(x["date"]) - a).total_seconds(), x["x"], x["y"], x["z"]] for x in loc]}))
+            "car": rows_, "loc": places_}))
         print(f"{cid}: {year} {s['session_name']} {who.get('name_acronym')} {dur}", flush=True)
         return True
     return False
@@ -172,20 +176,16 @@ def align(loc, P):
     return w, float(err)
 
 
-def settle(out, P):
-    """Position fixes arrive a little late, so the car slowed after each corner. Slide the lap until its slow points sit in the bends."""
-    lap, n = out["lap"], len(P)
+def driven(P, line):
+    """The racing line itself: the centre line moved sideways by `line`."""
     t = np.roll(P, -1, 0) - np.roll(P, 1, 0)
-    q = P + np.stack([-t[:, 1], t[:, 0]], 1) / np.hypot(*t.T)[:, None] * np.array(out["line"])[:, None]
-    e = np.roll(q, -1, 0) - q
-    turn = np.angle(np.exp(1j * np.diff(np.r_[a := np.arctan2(e[:, 1], e[:, 0]), a[0]])))
-    bend = np.abs(gaussian_filter1d(turn, 2, mode="wrap"))
-    v, step = gaussian_filter1d(np.array(lap["v"], float), 3), out["length"] / n
-    at, w = (lap["start"] + np.array(lap["s"])) / step, np.arange(-20, 21)
-    off = [w[bend[(int(at[i]) + w) % n].argmax()] * step for i in range(12, len(v) - 12) if v[i] == v[i - 12:i + 13].min() and v[i] < 230]
-    move = float(np.clip(np.median(off), -90, 90)) if len(off) >= 4 else 0.0
-    lap["start"] = round((lap["start"] + move) % out["length"], 1)
-    return move
+    return P + np.stack([-t[:, 1], t[:, 0]], 1) / np.hypot(*t.T)[:, None] * np.array(line)[:, None]
+
+
+def places(raw, t):
+    """Measured position, x east and z south, at each moment."""
+    loc = moved([[a, x / 10, -y / 10] for a, x, y, _ in raw["loc"]])
+    return np.stack([np.interp(t, loc[:, 0], loc[:, c]) for c in (1, 2)], 1)
 
 
 def process(cid, street):
@@ -201,37 +201,21 @@ def process(cid, street):
     xy = np.stack([loc[:, 1], -loc[:, 2]], 1) / 10  # tenths of a metre, y north
     inside = (loc[:, 0] >= 0) & (loc[:, 0] <= dur)
     w, err = align(xy[inside], P)
-    fine = P[:, 0] + 1j * P[:, 1]
-    # Where along the map the car was at each position fix, moving forward only.
-    n, step = len(P), length / len(P)
-    j = int(np.argmin(np.abs(fine - w[0])))
-    prog, u = [], float(j)
-    for q in w:
-        k = np.arange(int(u) - 3, int(u) + 60)
-        d = np.abs(fine[k % n] - q)
-        u = max(u, float(k[np.argmin(d)]))
-        prog.append(u * step)
-    prog, tl = np.array(prog), loc[inside, 0]
+    begin = int(np.argmin(np.abs(P[:, 0] + 1j * P[:, 1] - w[0]))) * length / len(P)
     t = np.arange(0, dur + 0.05, 0.1)
     car = clean(t, raw["car"], [[a, x / 10, y / 10] for a, x, y, _ in raw["loc"]])
     v = car["v"] / 3.6
-    run = np.r_[0, np.cumsum((v[1:] + v[:-1]) / 2 * 0.1)]
-    # Wheel speed gives smooth motion, position fixes stop it drifting.
-    gap = np.interp(t, tl, prog) - prog[0] - run * length / run[-1]
-    gap = gaussian_filter1d(gap, 12)
-    gap -= np.interp(t, [0, t[-1]], [gap[0], gap[-1]])
-    s = np.maximum.accumulate(run * length / run[-1] + gap)
+    s, start, miss, _ = follow(driven(P, out["line"]), length / len(P), begin, t, v, places(raw, t))
     lap, who = raw["lap"], raw["driver"]
     out["lap"] = {
         "time": dur, "sectors": [lap["duration_sector_1"], lap["duration_sector_2"], lap["duration_sector_3"]], "trap": lap.get("st_speed"),
         "year": raw["year"], "session": raw["session"], "date": raw["date"], "tyre": raw["tyre"],
         "code": who.get("name_acronym"), "name": (who.get("full_name") or "").title(), "number": lap["driver_number"], "team": who.get("team_name"),
-        "color": "#" + (who.get("team_colour") or "ff3120"), "start": round(prog[0] % length, 1),
+        "color": "#" + (who.get("team_colour") or "ff3120"), "start": round(start, 1),
         "s": s.round(1).tolist(), "v": (v * 3.6).round().astype(int).tolist(), "gear": car["gear"].tolist(),
         "thr": car["thr"].round().astype(int).tolist(),
         "brk": car["brk"].tolist(), "rpm": car["rpm"].round().astype(int).tolist(), "est": round(float(car["est"].mean()), 2)}
-    settle(out, P)
-    return out, f"{raw['year']} {raw['session']} {who.get('name_acronym')} {dur}, map fit {err:.1f} m, wheel distance {run[-1] / length:.3f} of map"
+    return out, f"{raw['year']} {raw['session']} {who.get('name_acronym')} {dur}, {miss:.1f} m beside the line"
 
 
 MASS = 775  # kg: 768 kg minimum plus a little fuel

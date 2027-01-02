@@ -20,7 +20,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter1d
-from scipy.signal import find_peaks
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -412,81 +411,6 @@ def heights(P, tri, y0):
     return out, float(bad.mean())
 
 
-def curve(x, z, w):
-    a = np.stack([np.roll(x, w) , np.roll(z, w)], 1); b = np.stack([x, z], 1); c = np.stack([np.roll(x, -w), np.roll(z, -w)], 1)  # noqa: E702
-    l = lambda q: np.hypot(*q.T)  # noqa: E731,E741
-    d = l(b - a) * l(c - b) * l(c - a)
-    return 2 * ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / np.maximum(d, 1e-9)
-
-
-def pace(k, ds):
-    """Rough speed for each point from how tight the line is, in km/h."""
-    k = gaussian_filter1d(np.abs(k), 8 / ds, mode="wrap")
-    v = np.minimum(93, np.sqrt(20 / np.maximum(k - 0.0042, 2e-3)))
-    n = len(v)
-    for i in range(2 * n, 0, -1):
-        a, b = i % n, (i - 1) % n
-        v[b] = min(v[b], np.sqrt(v[a] ** 2 + 2 * ds * 38))
-    for i in range(2 * n):
-        a, b = i % n, (i + 1) % n
-        v[b] = min(v[b], np.sqrt(v[a] ** 2 + 2 * ds * max(1.0, 14 - v[a] * 0.14)))
-    return v * 3.6
-
-
-def dips(v, ds, deep):
-    """Where the speed has a clear low point."""
-    v = gaussian_filter1d(v, 5 / ds, mode="wrap")
-    n = len(v)
-    lo, _ = find_peaks(-np.tile(v, 3), prominence=deep, distance=max(1, int(40 / ds)))
-    return np.array([i - n for i in lo if n <= i < 2 * n], int)
-
-
-def settle(lap, k, ds, start):
-    """Slide the car data along the line, then stretch it a little, so each slow point sits in its corner."""
-    n, L = len(k), len(k) * ds
-    s, v = np.array(lap["s"], float), np.array(lap["v"], float)
-    s = s / max(s[-1] + v[-1] / 36, 1) * L
-    want = pace(k, ds)
-    real = np.interp(np.arange(n) * ds, np.r_[s, L], np.r_[v, v[0]])
-    a, b = dips(real, ds, 12), dips(want, ds, 12)
-    gap = lambda i, j: (i - j + n / 2) % n - n / 2  # noqa: E731
-    j0 = int(round(start / ds))
-
-    def score(j):  # how well the slow points meet, near misses counting more than far ones
-        d = np.abs([gap(b, i + j)[np.abs(gap(b, i + j)).argmin()] for i in a]) * ds
-        return np.minimum(d, 60).mean()
-    tries = np.arange(-int(250 / ds), int(250 / ds) + 1)
-    f = [score(j0 + d) + abs(d) * ds * 0.02 for d in tries]
-    j = j0 + int(tries[int(np.argmin(f))])
-    pins = []
-    for i in a:
-        g = gap(b, i + j)
-        q = int(np.abs(g).argmin())
-        if abs(g[q]) * ds < 55 and abs(real[i] - want[b[q]]) < 75:
-            pins.append((i * ds, g[q] * ds))
-    snew = s.copy()
-    if len(pins) > 2:
-        x, o = np.array(pins).T
-        o = np.interp(np.arange(0, L, 5), x, o, period=L)
-        o = gaussian_filter1d(o, 12, mode="wrap")
-        off = lambda q: np.interp(q, np.arange(0, L, 5), o, period=L)  # noqa: E731
-        snew = np.maximum.accumulate(s + off(s) - off(0))
-        j += off(0) / ds
-    left = [min(abs(gap(b, (np.interp(i * ds, s, snew) / ds + j)))) * ds for i in a]
-    return [round(float(x), 2) for x in snew], float(j * ds) % L, dict(gate=round(start), used=round(j * ds), corners=len(a), pinned=len(pins), off=round(float(np.median(left)), 1), worst=round(float(max(left))), pins=[(round(a), round(b)) for a, b in pins])
-
-
-def retime(cid):
-    """Line the car data up again without touching the shapes."""
-    p = OUT / "tracks" / cid / "track.json"
-    t = json.loads(p.read_text())
-    lap = json.loads((PUBLIC / f"laps/{cid}.json").read_text())["lap"]
-    if lap:
-        t["s"], t["start"], how = settle(lap, curve(np.array(t["x"]), np.array(t["z"]), 4), t["step"], t["gate"])
-        p.write_text(json.dumps(t, separators=(",", ":")))
-        print(cid, how)
-
-
 def sight(cid):
     """Give every stretch of the lap a trackside camera that can really see it."""
     to = OUT / "tracks" / cid
@@ -658,11 +582,6 @@ def track(cid, mods):
     if gate:
         g = np.mean(gate, 0)
         start = float(np.argmin((x - g[0]) ** 2 + (z - g[2]) ** 2) * ds)
-    gate0 = start
-    lap = json.loads((PUBLIC / f"laps/{cid}.json").read_text())["lap"] if (PUBLIC / f"laps/{cid}.json").exists() else None
-    how = None
-    if lap:
-        ss, start, how = settle(lap, curve(x, z, 4), ds, start)
 
     cams = []
     cam = next((p for p in (D / sub / "data/cameras.ini", D / "data/cameras.ini") if p.exists()), None)
@@ -676,13 +595,13 @@ def track(cid, mods):
     mats, packed = sheets(mats, blocks, pics)
     rows, table = blocks.write(to / "shapes.bin"), pics.write()
     r3 = lambda a, k=3: [round(float(v), k) for v in a]  # noqa: E731
-    out = dict(step=ds, x=r3(x), y=r3(road), z=r3(z), slope=r3(slope, 4), gate=gate0, start=start, s=ss if lap else None, cams=cams, mats=mats, pics=table, blocks=rows)
+    out = dict(step=ds, x=r3(x), y=r3(road), z=r3(z), slope=r3(slope, 4), gate=start, cams=cams, mats=mats, pics=table, blocks=rows)
     (to / "track.json").write_text(json.dumps(out, separators=(",", ":")))
     mb = lambda p: (to / p).stat().st_size >> 20  # noqa: E731
-    print(f"{cid}: {tris / 1e6:.2f} M triangles, {len(rows)} blocks, {before} -> {len(mats)} materials, shapes {mb('shapes.bin')} MB, pictures {mb('pictures.bin')} MB, lap {n * ds:.0f} m, no road under {h[0][1]:.1%}, cameras {len(cams)}, {how}, {time.time() - t0:.0f} s", flush=True)
+    print(f"{cid}: {tris / 1e6:.2f} M triangles, {len(rows)} blocks, {before} -> {len(mats)} materials, shapes {mb('shapes.bin')} MB, pictures {mb('pictures.bin')} MB, lap {n * ds:.0f} m, no road under {h[0][1]:.1%}, cameras {len(cams)}, {time.time() - t0:.0f} s", flush=True)
 
 
 if __name__ == "__main__":
     which = list(LAYOUT) if sys.argv[1] == "all" else sys.argv[1].split(",")
     for c in which:
-        retime(c) if sys.argv[2] == "retime" else sight(c) if sys.argv[2] == "cameras" else (track(c, sys.argv[2]), sight(c))
+        sight(c) if sys.argv[2] == "cameras" else (track(c, sys.argv[2]), sight(c))

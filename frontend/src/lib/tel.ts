@@ -3,7 +3,7 @@ export type Lap = { n: number; at: number | null; t: number | null; s: (number |
 export type TelDriver = { number: number; code: string; name: string; team: string; color: string; laps: Lap[] }
 export type Session = { key: number; name: string; place: string; year: number; race: boolean; track: number | null; rain: boolean; safety: { lap: number; text: string }[]; start: number; drivers: TelDriver[] }
 export type Weekend = { key: number; place: string; country: string; sessions: { key: number; name: string; date: string; race: boolean }[] }
-export type Trace = { t: number[]; d: number[]; v: number[]; thr: number[]; brk: number[]; gear: number[]; rpm: number[]; drs: number[]; x: number[]; y: number[]; z: number[]; /** 1 where the feed had nothing and the value is worked out. */ est?: number[] }
+export type Trace = { t: number[]; d: number[]; v: number[]; thr: number[]; brk: number[]; /** Every time the brake was on, from and to, in seconds. */ on?: [number, number][]; gear: number[]; rpm: number[]; drs: number[]; x: number[]; y: number[]; z: number[]; /** 1 where the feed had nothing and the value is worked out. */ est?: number[] }
 
 export const TYRE: Record<string, string> = { SOFT: '#ff3b30', MEDIUM: '#ffd012', HARD: '#f1efe9', INTERMEDIATE: '#3ecf6a', WET: '#3f94ff' }
 /** Laps that were driven in one go: in qualifying the clock can run on for ten minutes in the garage. */
