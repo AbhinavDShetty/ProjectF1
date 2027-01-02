@@ -94,6 +94,7 @@ def test_poller_end_to_end(monkeypatch):
 
         async def sched():
             return []
+        monkeypatch.setattr(lv, "ESPN", lv.ESPN + "?dates=" + meta["date_end"][:10].replace("-", ""))  # the board moves on to the next season
         monkeypatch.setattr(live, "poll_openf1", refuse)
         monkeypatch.setattr(live, "schedule", sched)
         monkeypatch.setattr(live, "pick", lambda *a: meta)

@@ -3,19 +3,17 @@ import Lenis from 'lenis'
 import { usePathname, useRouter } from 'next/navigation'
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Circuit, day, Driver, Race, useApi } from '../api'
+import { GROUPS } from '../lib/pages'
 import { Link } from './Link'
+import { AccountProvider, Flame, today, useAccount } from './Account'
 import Air from './Air'
 import { Countdown, Outline } from './bits'
 
 // Only what people come for most. Every other page is in the menu.
 const MAIN = [['/predictions', 'Predictions'], ['/live', 'Live'], ['/calendar', 'Calendar'], ['/tracks', 'Tracks'], ['/drivers', 'Drivers']]
-const GROUPS: [string, [string, string, string][]][] = [
-  ['Race week', [['/predictions', 'Predictions', 'Who wins next, and why'], ['/live', 'Live', 'Timing, chances and replays'], ['/calendar', 'Calendar', 'Dates in your time zone'], ['/news', 'News', 'Four sources in one place']]],
-  ['Explore', [['/tracks', 'Tracks', 'Every circuit in 3D'], ['/drivers', 'Drivers', 'Everyone since 1950'], ['/standings', 'Standings', 'Any season, race by race'], ['/compare', 'Compare', 'Two drivers, head to head']]],
-  ['Play', [['/play', 'Play', 'Pick a podium, beat the model'], ['/what-if', 'What if', 'Rewrite a championship']]],
-  ['Engineering', [['/telemetry', 'Telemetry', 'Any lap, side by side'], ['/strategy', 'Race pace', 'Tyres, gaps and stops'], ['/car-lab', 'Car lab', 'Build a car, time a lap'], ['/tech', 'Tech', 'How the 2026 cars work']]],
-]
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+const until = (t: string) => { const d = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5); return d <= 0 ? 'Race day' : d === 1 ? 'Tomorrow' : `In ${d} days` }
 
 let lenis: Lenis | undefined
 
@@ -112,16 +110,28 @@ function Footer({ next }: { next?: Race }) {
         <nav aria-label="Footer">{GROUPS.map(([title, pages]) => <div key={title}><h3>{title}</h3><ul>{pages.map(([href, name]) => <li key={href}><Link href={href}>{name}</Link></li>)}</ul></div>)}</nav>
       </div>
       <div className="fword" aria-hidden><span>Apex</span></div>
-      <div className="flegal"><p>Unofficial fan project, not associated with Formula 1. Data from FastF1, Jolpica, F1DB, OpenF1, ESPN, Open-Meteo and OpenStreetMap contributors. <Link href="/credits">Photo credits</Link></p>
+      <div className="flegal"><p>Unofficial fan project, not associated with Formula 1. Data from FastF1, Jolpica, F1DB, OpenF1, ESPN, Open-Meteo, Sentinel-2 cloudless by EOX and OpenStreetMap contributors. <Link href="/credits">Photo credits</Link>, <Link href="/privacy">privacy</Link>, <Link href="/terms">terms</Link></p>
         <button className="mini" onClick={() => (lenis ? lenis.scrollTo(0, { duration: 1.4 }) : scrollTo({ top: 0 }))}>Back to the top</button></div>
     </footer>
   )
 }
 
-export default function Shell({ children }: { children: ReactNode }) {
+/** Streak flame and the way in, or your name once you are. */
+function Me({ here }: { here: (h: string) => boolean }) {
+  const { ready, user, streak } = useAccount(), n = streak?.current ?? 0, did = !!streak?.days.some(([d]) => d === today())
+  return <>
+    <Link href="/streak" className={'streakchip' + (did && n ? ' did' : '')} aria-current={here('/streak') ? 'page' : undefined} aria-label={`Streak: ${n} ${n === 1 ? 'day' : 'days'}${did ? '' : '. Today is still to do'}`}><Flame lit={n > 0} /><b>{n}</b></Link>
+    {user && <Link href="/account" className="slant signin me" aria-current={here('/account') ? 'page' : undefined} aria-label={`Your account, ${user.name}`}><span>{user.name}</span></Link>}
+    {ready && !user && <Link href="/login" className="slant signin" aria-current={here('/login') ? 'page' : undefined}>Sign in</Link>}
+  </>
+}
+
+export default function Shell({ children }: { children: ReactNode }) { return <AccountProvider><Frame>{children}</Frame></AccountProvider> }
+
+function Frame({ children }: { children: ReactNode }) {
   const path = usePathname()
   const [open, setOpen] = useState(false)
-  const [away, setAway] = useState(false), [solid, setSolid] = useState(false)
+  const [away, setAway] = useState(false)
   const burger = useRef<HTMLButtonElement>(null), nav = useRef<HTMLElement>(null), dot = useRef<HTMLElement>(null)
   const { data: next } = useApi<Race>('/next-race')
   const { data: live } = useApi<{ active: boolean }>('/live', 60000)
@@ -139,7 +149,6 @@ export default function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     let last = scrollY
     const roll = () => {
-      setSolid(scrollY > 40)
       if (Math.abs(scrollY - last) > 6) { setAway(scrollY > last && scrollY > 300); last = scrollY }
     }
     roll(); addEventListener('scroll', roll, { passive: true })
@@ -157,7 +166,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     const to = (el ?? nav.current?.querySelector('[aria-current=page]')) as HTMLElement | null
     if (!dot.current) return
     dot.current.style.opacity = to ? '1' : '0'
-    if (to) { dot.current.style.width = to.offsetWidth - 20 + 'px'; dot.current.style.transform = `translateX(${to.offsetLeft + 10}px)` }
+    if (to) { dot.current.style.width = to.offsetWidth + 'px'; dot.current.style.transform = `translateX(${to.offsetLeft}px)` }
   }
   useEffect(() => {
     mark(); document.fonts?.ready.then(() => mark())
@@ -170,8 +179,8 @@ export default function Shell({ children }: { children: ReactNode }) {
     <>
       <Air />
       <a className="skip" href="#main">Skip to content</a>
-      <header className={'top' + (away && !open ? ' away' : '') + (solid ? ' solid' : '') + (open ? ' opened' : '')} onFocus={() => setAway(false)}>
-        <Link href="/" className="logo" aria-label="Apex home"><i aria-hidden />Apex</Link>
+      <header className={'top' + (away && !open ? ' away' : '') + (open ? ' opened' : '')} onFocus={() => setAway(false)}>
+        <Link href="/" className="logo" aria-label="Apex home"><svg viewBox="0 0 46 34" aria-hidden><path className="line" d="M2 31C14 31 17 4 30 4h14" /><path className="hit" d="m21 31 5.500-11H46l-5.500 11z" /></svg><span>Apex</span></Link>
         <nav ref={nav} className="navbar" aria-label="Main" onPointerLeave={() => mark()}>
           {MAIN.map(([href, name]) => (
             <Link key={href} href={href} aria-current={here(href) ? 'page' : undefined} onPointerEnter={(e) => mark(e.currentTarget)}>
@@ -180,8 +189,9 @@ export default function Shell({ children }: { children: ReactNode }) {
           ))}
           <span className="mark" ref={dot} aria-hidden />
         </nav>
-        <button ref={burger} className="burger" aria-expanded={open} aria-controls="menu" onClick={() => setOpen(!open)}><span>{open ? 'Close' : 'Menu'}</span><b aria-hidden><i /><i /><i /></b></button>
-        <span className="lapbar" aria-hidden />
+        {next && <Link href={`/tracks/${next.circuit.id}`} className="nextup" aria-label={`Next race: ${next.short}, ${day(next.start, { day: 'numeric', month: 'long' })}`}><Outline path={next.circuit.path} /><span>{next.short}<small>{until(next.start)}</small></span></Link>}
+        <Me here={here} />
+        <button ref={burger} className="burger" aria-expanded={open} aria-controls="menu" onClick={() => setOpen(!open)}><span>{open ? 'Close' : 'Menu'}</span><b aria-hidden><i /><i /></b></button>
       </header>
       <Sheet open={open} close={() => setOpen(false)} here={here} next={next} />
       <Reminders />

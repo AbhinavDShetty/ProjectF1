@@ -5,7 +5,8 @@ import type { LapWorld } from '../lib/lapWorld'
 import { Study, study } from '../lib/study'
 import { read } from '../lib/tel'
 import { Tick, Ticks, useWide } from './LapHud'
-import Plot, { Series } from './Plot'
+import Plot, { Key, Series } from './Plot'
+import { Layers, SECTOR, spans, timeAt, Zones, ZONE } from '../lib/zones'
 import type { LapLink } from './Scene3D'
 
 type Feed = { world: LapWorld; st: Study; ticks: MutableRefObject<Ticks> }
@@ -61,7 +62,7 @@ export function LiveData({ world: { run, real }, st, ticks }: Feed) {
 }
 
 /** The circuit seen from above, coloured by speed, with the car on it. */
-function SpeedMap({ world: { run, path: p }, st, ticks, go }: Feed & { go: (i: number) => void }) {
+function SpeedMap({ world: { run, path: p }, st, ticks, go, zones, layers }: Feed & { go: (i: number) => void; zones: Zones | null; layers: Layers }) {
   const dot = useRef<SVGCircleElement>(null)
   const m = useMemo(() => {
     const at = (i: number) => { const u = ((run.start + run.s[i]) / p.step) % p.n, k = Math.floor((u + p.n) % p.n), f = u - Math.floor(u), q = (k + 1) % p.n; return [p.x[k] + (p.x[q] - p.x[k]) * f, p.z[k] + (p.z[q] - p.z[k]) * f] }
@@ -69,20 +70,27 @@ function SpeedMap({ world: { run, path: p }, st, ticks, go }: Feed & { go: (i: n
     const XY = pts.map(([x, y]) => [20 + (x - x0) * k, 20 + (y - y0) * k]), lo = st.low.v, hi = st.top.v
     const parts: { d: string; c: string }[] = []
     for (let i = 0; i < XY.length - 1; i += 4) { const f = (run.v[i] - lo) / (hi - lo); parts.push({ d: 'M' + XY.slice(i, i + 5).map((q) => q.map((x) => x.toFixed(1)).join(' ')).join('L'), c: `hsl(${Math.round(4 + f * 196)} 88% ${Math.round(56 - f * 6)}%)` }) }
-    return { XY, parts, w: w * k + 40, h: h * k + 40 }
-  }, [run, p, st])
+    // Zones as a green line beside the track, sectors as a bar across it where each begins.
+    const scale = zones ? run.s[run.s.length - 1] / zones.length : 1, idx = (m: number) => Math.max(0, Math.min(XY.length - 1, Math.round(timeAt(run, m * scale) * 10)))
+    const nor = (i: number) => { const a = XY[Math.max(0, i - 2)], b = XY[Math.min(XY.length - 1, i + 2)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l] }
+    const side = (a: number, b: number) => 'M' + XY.slice(a, b + 1).map((q, j) => { const e = nor(a + j); return `${(q[0] + e[0] * 11).toFixed(1)} ${(q[1] + e[1] * 11).toFixed(1)}` }).join('L')
+    const bar = (m: number, r: number) => { const i = idx(m), q = XY[i], e = nor(i); return `M${q[0] - e[0] * r} ${q[1] - e[1] * r}L${q[0] + e[0] * r} ${q[1] + e[1] * r}` }
+    const zone = zones ? spans(zones, layers.zone).flatMap(([a, b]) => (a <= b ? [side(idx(a), idx(b))] : [side(idx(a), XY.length - 1), side(0, idx(b))])) : []
+    return { XY, parts, zone, secs: zones && layers.sectors ? [0, ...zones.sectors].map((x) => bar(x, 17)) : [], over: zones && layers.zone === 'sm' ? zones.marks.map(([t, x]) => ({ t, d: bar(x, 13) })) : [], w: w * k + 40, h: h * k + 40 }
+  }, [run, p, st, zones, layers.zone, layers.sectors])
   useTicks(ticks, (t) => { const a = t * 10, i = Math.min(m.XY.length - 2, Math.floor(a)), f = Math.min(1, a - i); dot.current?.setAttribute('transform', `translate(${m.XY[i][0] + (m.XY[i + 1][0] - m.XY[i][0]) * f} ${m.XY[i][1] + (m.XY[i + 1][1] - m.XY[i][1]) * f})`) }, [m])
   return (
     <figure className="dmap speedmap"><figcaption><b>Speed around the lap</b></figcaption>
-      <svg viewBox={`0 0 ${m.w} ${m.h}`} role="img" aria-label="Track map coloured by speed">{m.parts.map((q, i) => <path key={i} d={q.d} stroke={q.c} strokeLinecap="round" />)}
-        {st.turns.map((q) => <g key={q.n} className="turn" onClick={() => go(q.a)}><circle cx={m.XY[q.i][0]} cy={m.XY[q.i][1]} r={11} /><text x={m.XY[q.i][0]} y={m.XY[q.i][1] + 4}>{q.n}</text></g>)}<circle ref={dot} r={8} className="here" /></svg>
+      <svg viewBox={`0 0 ${m.w} ${m.h}`} role="img" aria-label="Track map coloured by speed">{m.zone.map((d, i) => <path key={'z' + i} d={d} className="zone" />)}{m.over.map((q) => <path key={q.t} d={q.d} className={'over ' + q.t.toLowerCase()}><title>Overtake mode {q.t.toLowerCase()}</title></path>)}{m.parts.map((q, i) => <path key={i} d={q.d} stroke={q.c} strokeLinecap="round" />)}
+        {st.turns.map((q) => <g key={q.n} className="turn" onClick={() => go(q.a)}><circle cx={m.XY[q.i][0]} cy={m.XY[q.i][1]} r={11} /><text x={m.XY[q.i][0]} y={m.XY[q.i][1] + 4}>{q.n}</text></g>)}{m.secs.map((d, i) => <path key={'s' + i} d={d} className="cut" style={{ stroke: SECTOR[i] }} />)}<circle ref={dot} r={8} className="here" /></svg>
+      {(m.zone.length > 0 || m.secs.length > 0) && <p className="keys">{m.secs.map((_, i) => <span className="key" key={i}><i className="chip" style={{ background: SECTOR[i] }} />S{i + 1} starts</span>)}{m.zone.length > 0 && <span className="key"><i className="chip" style={{ background: ZONE }} />{layers.zone === 'sm' ? 'Straight mode' : 'DRS'}</span>}{m.over.length > 0 && <><span className="key"><i className="chip" style={{ background: '#fff' }} />Overtake detection</span><span className="key"><i className="chip" style={{ background: '#c792ff' }} />Overtake activation</span></>}</p>}
       <p className="ramp"><span>{Math.round(st.low.v)}</span><i /><span>{Math.round(st.top.v)} km/h</span></p></figure>
   )
 }
 
 /** Everything about the lap being shown, under the picture and moving with it. */
-export default function LapStudy({ link: { world, ticks, set } }: { link: LapLink }) {
-  const { run, real } = world, wide = useWide()
+export default function LapStudy({ link: { world, ticks, set, zones, layers } }: { link: LapLink }) {
+  const { run, real, rivals } = world, wide = useWide()
   const st = useMemo(() => study(run, world.path, real), [run, world, real])
   const box = useRef<HTMLElement>(null), [cur, setCur] = useState<number | null>(null), n = useRef(0)
   const L = run.s[run.s.length - 1]
@@ -92,6 +100,15 @@ export default function LapStudy({ link: { world, ticks, set } }: { link: LapLin
     const on = st.turns.findLast((q) => i >= q.a)?.n
     box.current.querySelectorAll<HTMLElement>('[data-turn]').forEach((e) => e.toggleAttribute('data-on', +e.dataset.turn! === on))
   }, [run, st])
+  // Time lost or won against the solid car, metre by metre.
+  const duel = useMemo(() => {
+    const others = (rivals ?? []).filter((r) => !r.solid)
+    if (!others.length) return null
+    const secs = (a: number[]) => a.map((_, i) => i / 10), mine = secs(run.s), at = Array.from({ length: 401 }, (_, i) => (i / 400) * L)
+    const cars = others.map(({ lap, color }) => { const t = secs(lap.s); return { code: lap.code, color, pts: at.map((d): [number, number] => [d, read(lap.s, t, d) - read(run.s, mine, d)]), speed: lap.s.map((s, i): [number, number] => [s, lap.v[i]]), lap } })
+    const big = Math.max(0.1, ...cars.flatMap((c) => c.pts.map((p) => Math.abs(p[1])))) * 1.08
+    return { cars, big }
+  }, [rivals, run, L])
   const line = useMemo(() => { const one = (id: string, color: string, col: ArrayLike<number>): Series => ({ id, color, pts: run.s.map((s, i) => [s, col[i]] as [number, number]) }); return {
     v: [one('Speed', real?.color ?? '#ff3120', run.v)], g: [one('Cornering', '#3f94ff', st.lat), one('Braking and drive', '#ff9a5c', st.long)], thr: [one('Throttle', '#4cc38a', run.thr)], brk: [one('Brake', '#ff3120', run.brk)],
     gear: [one('Gear', '#ffd012', run.gear)], rpm: [one('Revs', '#c792ff', run.rpm)], alt: [one('Height', '#f1efe9', st.alt)], pw: [one('Power', '#ff3120', st.power), one('Drag', '#8d8d86', st.drag)], mj: [one('Energy', '#00d7b6', st.caught)],
@@ -111,7 +128,11 @@ export default function LapStudy({ link: { world, ticks, set } }: { link: LapLin
       <dl className="tiles">{facts.map(([k, v, u]) => <div key={k}><dt>{k}</dt><dd>{v}</dd><p>{u}</p></div>)}</dl>
       <div className="studygrid">
         <div className="synced">
-          <Plot {...p} title="Speed, km/h" series={line.v} y={[40, 360]} height={220} tip={tip(run.v, (v) => `${v.toFixed(0)} km/h`)} />
+          {duel && real && <>
+            <p className="keys"><Key color={rivals!.find((r) => r.solid)!.color}>{real.name}, {lapTime(real.time)}</Key>{duel.cars.map((c, i) => <Key key={i} color={c.color}>{c.lap.name}, {lapTime(c.lap.time)}</Key>)}</p>
+            <Plot {...p} title={`Gap to ${real.code}, seconds. Below the line is ahead of ${real.code}`} series={duel.cars.map((c, i) => ({ id: `${c.code}${i}`, color: c.color, pts: c.pts }))} y={[-duel.big, duel.big]} height={190} zero tip={(d) => `${Math.round(d)} m: ${duel.cars.map((c) => { const g = c.pts[Math.round((d / L) * 400)][1]; return `${c.code} ${g < 0 ? '−' : '+'}${Math.abs(g).toFixed(3)}` }).join(', ')}`} />
+          </>}
+          <Plot {...p} title="Speed, km/h" series={duel ? [...duel.cars.map((c, i) => ({ id: `${c.code}${i}`, color: c.color, pts: c.speed })), { ...line.v[0], color: rivals!.find((r) => r.solid)!.color }] : line.v} y={[40, 360]} height={220} tip={(d) => `${Math.round(d)} m: ${duel ? [`${real!.code} ${read(run.s, run.v, d).toFixed(0)}`, ...duel.cars.map((c) => `${c.code} ${read(c.lap.s, c.lap.v, d).toFixed(0)}`)].join(', ') : read(run.s, run.v, d).toFixed(0)} km/h`} />
           <Plot {...p} title="Throttle, %" series={line.thr} y={[0, 100]} height={90} yTicks={2} tip={tip(run.thr, (v) => `${v.toFixed(0)}%`)} />
           <Plot {...p} title="Brake" series={line.brk} y={[0, 1]} height={56} yTicks={1} step fmtY={(v) => (v ? 'On' : 'Off')} tip={tip(run.brk, (v) => (v ? 'on' : 'off'), true)} />
           <Plot {...p} title="Forces, g: cornering in blue, braking and drive in orange" series={line.g} y={[-6, 6]} height={150} zero tip={(d) => `${Math.round(d)} m: ${g(read(run.s, st.lat, d))} across, ${g(read(run.s, st.long, d))} along`} />
@@ -122,7 +143,7 @@ export default function LapStudy({ link: { world, ticks, set } }: { link: LapLin
           <Plot {...p} title="Height above the lowest point, m" series={line.alt} y={[0, Math.max(5, ...st.alt)]} height={90} yTicks={2} fmtX={(v) => v + ' m'} tip={tip(st.alt, (v) => v.toFixed(1) + ' m')} />
         </div>
         <aside>
-          <SpeedMap world={world} st={st} ticks={ticks} go={(i) => set({ clock: Math.max(0, i / 10 - 0.5) })} />
+          <SpeedMap zones={zones} layers={layers} world={world} st={st} ticks={ticks} go={(i) => set({ clock: Math.max(0, i / 10 - 0.5) })} />
           <div><h3>What the feet are doing</h3><div className="split-bar" role="img" aria-label={`Full throttle ${pct(st.full)}, part throttle ${pct(st.part)}, coasting ${pct(st.coast)}, braking ${pct(st.brake)}`}>{([['Full throttle', st.full, '#4cc38a'], ['Part throttle', st.part, '#ffad1a'], ['Coasting', st.coast, '#77776f'], ['Braking', st.brake, '#ff3120']] as const).map(([k, v, c]) => <span key={k} style={{ flexGrow: v, background: c }} />)}</div>
             <p className="keys">{([['Full throttle', st.full, '#4cc38a'], ['Part throttle', st.part, '#ffad1a'], ['Coasting', st.coast, '#77776f'], ['Braking', st.brake, '#ff3120']] as const).map(([k, v, c]) => <span className="key" key={k}><i className="chip" style={{ background: c }} />{k} {pct(v)}</span>)}</p></div>
           <div><h3>Time in each gear</h3><ol className="gearbars">{st.gears.map((v, i) => <li key={i}><span><i style={{ transform: `scaleY(${v / Math.max(...st.gears)})` }} /></span><b>{i + 1}</b><small>{pct(v)}</small></li>)}</ol></div>

@@ -21,6 +21,7 @@ from scipy.sparse import csr_matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import CACHE, OPENF1, ROOT, USER_AGENT  # noqa: E402
+from app.feed import clean  # noqa: E402
 from scripts.build_data import rows  # noqa: E402
 
 RAW = CACHE / "fast"
@@ -195,7 +196,7 @@ def process(cid, street):
     if not f.exists():
         return out, "line only"
     raw = json.loads(f.read_text())
-    loc, car = np.array(raw["loc"], float), np.array(raw["car"], float)
+    loc = np.array(raw["loc"], float)
     dur = raw["lap"]["lap_duration"]
     xy = np.stack([loc[:, 1], -loc[:, 2]], 1) / 10  # tenths of a metre, y north
     inside = (loc[:, 0] >= 0) & (loc[:, 0] <= dur)
@@ -212,23 +213,23 @@ def process(cid, street):
         prog.append(u * step)
     prog, tl = np.array(prog), loc[inside, 0]
     t = np.arange(0, dur + 0.05, 0.1)
-    v = np.interp(t, car[:, 0], car[:, 1]) / 3.6
+    car = clean(t, raw["car"], [[a, x / 10, y / 10] for a, x, y, _ in raw["loc"]])
+    v = car["v"] / 3.6
     run = np.r_[0, np.cumsum((v[1:] + v[:-1]) / 2 * 0.1)]
     # Wheel speed gives smooth motion, position fixes stop it drifting.
     gap = np.interp(t, tl, prog) - prog[0] - run * length / run[-1]
     gap = gaussian_filter1d(gap, 12)
     gap -= np.interp(t, [0, t[-1]], [gap[0], gap[-1]])
     s = np.maximum.accumulate(run * length / run[-1] + gap)
-    hold = lambda c: car[np.clip(np.searchsorted(car[:, 0], t, "right") - 1, 0, len(car) - 1), c]
     lap, who = raw["lap"], raw["driver"]
     out["lap"] = {
         "time": dur, "sectors": [lap["duration_sector_1"], lap["duration_sector_2"], lap["duration_sector_3"]], "trap": lap.get("st_speed"),
         "year": raw["year"], "session": raw["session"], "date": raw["date"], "tyre": raw["tyre"],
         "code": who.get("name_acronym"), "name": (who.get("full_name") or "").title(), "number": lap["driver_number"], "team": who.get("team_name"),
         "color": "#" + (who.get("team_colour") or "ff3120"), "start": round(prog[0] % length, 1),
-        "s": s.round(1).tolist(), "v": (v * 3.6).round().astype(int).tolist(), "gear": hold(2).astype(int).tolist(),
-        "thr": np.interp(t, car[:, 0], np.minimum(car[:, 3], 100)).round().astype(int).tolist(),
-        "brk": (hold(4) > 0).astype(int).tolist(), "rpm": np.interp(t, car[:, 0], car[:, 5]).round().astype(int).tolist()}
+        "s": s.round(1).tolist(), "v": (v * 3.6).round().astype(int).tolist(), "gear": car["gear"].tolist(),
+        "thr": car["thr"].round().astype(int).tolist(),
+        "brk": car["brk"].tolist(), "rpm": car["rpm"].round().astype(int).tolist(), "est": round(float(car["est"].mean()), 2)}
     settle(out, P)
     return out, f"{raw['year']} {raw['session']} {who.get('name_acronym')} {dur}, map fit {err:.1f} m, wheel distance {run[-1] / length:.3f} of map"
 

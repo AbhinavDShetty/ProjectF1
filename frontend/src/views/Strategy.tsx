@@ -97,7 +97,7 @@ function Heat({ ds, laps, slow, cur, setCur }: { ds: D[]; laps: number; slow: [n
 function Table({ ds, on, flip }: { ds: D[]; on: number[]; flip: (n: number) => void }) {
   const ok = ds.filter((d) => d.clean.length > 7), rows = ds.map((d) => {
     const t = d.clean.map((l) => l.t!).sort((a, b) => a - b), q = (f: number) => t[Math.round((t.length - 1) * f)], good = t.length > 7
-    return { d, mid: good ? d.mid : null, best: Math.min(...d.laps.map((l) => l.t ?? Infinity)), even: good ? (q(.75) - q(.25)) / 2 : null, s: [0, 1, 2].map((k) => (good ? median(d.clean.filter((l) => l.s[k]).map((l) => l.s[k]!)) : NaN)), stops: d.laps.filter((l) => l.out && l.n > 1).length, up: d.pos.get(1) != null ? d.pos.get(1)! - (ds.indexOf(d) + 1) : null, led: [...d.pos.values()].filter((p) => p === 1).length }
+    return { d, mid: good ? d.mid : null, best: Math.min(...d.laps.map((l) => (l.del ? null : l.t) ?? Infinity)), even: good ? (q(.75) - q(.25)) / 2 : null, s: [0, 1, 2].map((k) => (good ? median(d.clean.filter((l) => l.s[k]).map((l) => l.s[k]!)) : NaN)), stops: d.laps.filter((l) => l.out && l.n > 1).length, up: d.pos.get(1) != null ? d.pos.get(1)! - (ds.indexOf(d) + 1) : null, led: [...d.pos.values()].filter((p) => p === 1).length }
   })
   const low = Math.min(...ok.map((d) => d.mid)), fast = Math.min(...rows.map((r) => r.best)), even = Math.min(...rows.map((r) => r.even ?? Infinity)), s = [0, 1, 2].map((k) => Math.min(...rows.map((r) => r.s[k] || Infinity)))
   return <div className="scroll"><table className="ptable figs tboard"><thead><tr><th></th><th>Driver</th><th>Typical lap</th><th>Behind the best</th><th>Sector 1</th><th>Sector 2</th><th>Sector 3</th><th>Fastest lap</th><th>Evenness</th><th>Stops</th><th>Since lap 1</th><th>Laps led</th></tr></thead>
@@ -121,7 +121,7 @@ function Race({ s, year }: { s: Session; year: number }) {
   const all = hot.flatMap((d) => d.clean.map((l) => l.t!))
   const stops = ds.flatMap((d) => d.laps.flatMap((l, i) => { const a = d.laps[i - 1]; return l.out && a?.t && l.t && l.n > 1 ? [{ d, lap: a.n, lost: a.t + l.t - 2 * d.mid, from: a.tyre, to: l.tyre, sc: slow.some(([p, q]) => a.n >= p && a.n <= q) }] : [] })).filter((q) => q.lost > 5 && q.lost < 120).sort((a, b) => a.lost - b.lost)
   const sum = useMemo(() => {
-    const quick = ds.flatMap((d) => d.laps.filter((l) => l.t).map((l) => ({ d, l }))).sort((a, b) => a.l.t! - b.l.t!)[0], pace = ds.filter((d) => d.clean.length > 7).sort((a, b) => a.mid - b.mid)
+    const quick = ds.flatMap((d) => d.laps.filter((l) => l.t && !l.del).map((l) => ({ d, l }))).sort((a, b) => a.l.t! - b.l.t!)[0], pace = ds.filter((d) => d.clean.length > 7).sort((a, b) => a.mid - b.mid)
     const led = Array.from({ length: laps }, (_, i) => ds.find((d) => d.pos.get(i + 1) === 1)?.number), swaps = led.filter((n, i) => i && n !== led[i - 1]).length
     const gain = ds.map((d, i) => ({ d, up: (d.pos.get(1) ?? 0) - i - 1 })).filter((x) => x.d.pos.has(1)).sort((a, b) => b.up - a.up)[0], second = ds[1]
     const gap = second && second.last === ds[0].last ? second.end.get(second.last)! - ds[0].end.get(ds[0].last)! : null

@@ -154,7 +154,7 @@ function Replay() {
           </label>
         </>}
       </div>
-      {picked && <p className="golinks"><Link href={`/strategy?y=${picked.date.slice(0, 4)}&s=${id}`}>Race pace for this race</Link><Link href={`/telemetry?y=${picked.date.slice(0, 4)}&s=${id}`}>Telemetry for this race</Link></p>}
+      {picked && <div className="controls golinks"><Link className="mini" href={`/strategy?y=${picked.date.slice(0, 4)}&s=${id}`}>Race pace for this race</Link><Link className="mini" href={`/telemetry?y=${picked.date.slice(0, 4)}&s=${id}`}>Telemetry for this race</Link></div>}
       {err && <p className="status" role="alert">{err}</p>}
       {m && snap ? <Board s={snap} trace={m.trace} speed={play ? speed : 0} trail={trail.data} />
         : <Status error={meta.error} what="the race. The first time takes about 20 seconds" />}

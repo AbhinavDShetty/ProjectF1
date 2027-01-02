@@ -3,6 +3,7 @@ import dynamic from 'next/dynamic'
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import scenes from '../../public/scenes/index.json'
 import { Link } from './Link'
+import TrackPicker from './TrackPicker'
 import type { LapLink } from './Scene3D'
 import { Circuit, day, Driver, flag, Photo, Pick, Race } from '../api'
 
@@ -129,15 +130,10 @@ function TrackModel({ c, onLap }: { c: Circuit; onLap: (l: LapLink | null) => vo
   return c.path ? <Track3D path={c.path} label={c.fullName} /> : null
 }
 
-/** Big stage: the 3D model with facts over it, and optionally a strip to switch tracks. */
-export function TrackPanel({ c, race, list, onPick, photo = true, lead, open }: { c: Circuit; race?: Race; list?: Circuit[]; onPick?: (i: number) => void; photo?: boolean; lead?: boolean; open?: boolean }) {
-  const strip = useRef<HTMLDivElement>(null), [lap, setLap] = useState<LapLink | null>(null)
+/** Big stage: the 3D model with facts over it, and optionally a picker to switch tracks. */
+export function TrackPanel({ c, race, list, races, onPick, lead, open }: { c: Circuit; race?: Race; list?: Circuit[]; races?: Race[]; onPick?: (i: number) => void; lead?: boolean; open?: boolean }) {
+  const [lap, setLap] = useState<LapLink | null>(null)
   const at = list?.findIndex((x) => x.id === c.id) ?? -1
-  useEffect(() => {
-    const box = strip.current, el = box?.children[at] as HTMLElement | undefined
-    if (box && el) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.offsetWidth / 2, behavior: 'smooth' })
-  }, [at])
-  const step = (d: number) => list && onPick?.((at + d + list.length) % list.length)
   return (
     <section className={lead ? "stage lead" : "stage"} aria-label={c.fullName}>
       <div className="frame">
@@ -154,19 +150,9 @@ export function TrackPanel({ c, race, list, onPick, photo = true, lead, open }: 
           </dl>
           {list && <Link className="slant" href={`/tracks/${c.id}`}>Open track page</Link>}
         </div>
-        {photo && c.photo && <figure className="shot" key={c.id + 'p'}><Link href={`/tracks/${c.id}`}><img src={c.photo.src} alt={`${c.fullName}. Open track page`} /></Link><figcaption><Credit p={c.photo} /></figcaption></figure>}
       </div>
       {lap && <LapStudy link={lap} />}
-      {list && (
-        <div className="strip">
-          <button onClick={() => step(-1)} aria-label="Previous track">←</button>
-          <div ref={strip} data-lenis-prevent-touch>
-            {list.map((x, i) => open ? <Link key={x.id} className="tile" aria-current={i === at || undefined} href={`/tracks/${x.id}`}><Outline path={x.path} /><span>{x.name}</span></Link>
-              : <button key={x.id} className="tile" aria-pressed={i === at} onClick={() => onPick?.(i)}><Outline path={x.path} /><span>{x.name}</span></button>)}
-          </div>
-          <button onClick={() => step(1)} aria-label="Next track">→</button>
-        </div>
-      )}
+      {list && <TrackPicker list={list} at={at} races={races} onPick={onPick} open={open} />}
     </section>
   )
 }

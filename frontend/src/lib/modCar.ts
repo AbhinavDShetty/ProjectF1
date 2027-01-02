@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { F1Car } from './car'
+import { Livery, painted, sticker, WORN } from './livery'
 import { album, Mat, material, shape, shapes } from './mod'
 
 type File = {
@@ -38,7 +39,7 @@ export async function buildModCar(who: Who, livery: string, tyre: string | null,
   // Hubs steer and carry the brakes; wheels turn inside them.
   for (const c of ['LF', 'RF', 'LR', 'RR']) {
     const hub = new THREE.Group(), wheel = new THREE.Group(), w = f.pivots['WHEEL_' + c]
-    hub.position.set(...w); hub.add(wheel); car.add(hub); spots['WHEEL_' + c] = wheel; spots['HUB_' + c] = hub
+    hub.name = 'hub-' + c; hub.position.set(...w); hub.add(wheel); car.add(hub); spots['WHEEL_' + c] = wheel; spots['HUB_' + c] = hub
     for (const k of ['SUSP_', 'DISC_']) { const g = new THREE.Group(), q = f.pivots[k + c]; g.position.set(q[0] - w[0], q[1] - w[1], q[2] - w[2]); (k === 'DISC_' ? wheel : hub).add(g); spots[k + c] = g }
   }
   for (const k of ['STEER_HR', 'R_ATV1', 'F_ATV1', 'F_ATV2', 'R_ATV2']) { const g = new THREE.Group(); g.position.set(...f.pivots[k]); if (k === 'R_ATV2') { g.position.sub(spots.R_ATV1.position); spots.R_ATV1.add(g) } else body.add(g); spots[k] = g }
@@ -52,6 +53,7 @@ export async function buildModCar(who: Who, livery: string, tyre: string | null,
 
   // The mod relies on the game for its driver, so ours sits in: helmet, visor and suit.
   const lid = keep(new THREE.MeshPhysicalMaterial({ color: who === 'russell' ? '#12389c' : '#e9ecef', roughness: 0.22, clearcoat: 1 })), dark = keep(new THREE.MeshPhysicalMaterial({ color: '#07080a', roughness: 0.05, metalness: 0.75, clearcoat: 1 })), cloth = keep(new THREE.MeshStandardMaterial({ color: '#0c0e10', roughness: 0.92 })), trim = keep(new THREE.MeshPhysicalMaterial({ color: '#00c9ae', roughness: 0.25, clearcoat: 1 }))
+  lid.userData.head = 4; trim.userData.head = 5
   const head = new THREE.Group(); head.position.set(0, 0.815, 0.1)
   const lay = (g: THREE.BufferGeometry, m: THREE.Material, y = 0, z = 0) => { const q = new THREE.Mesh(keep(g), m); q.position.set(0, y, z); q.castShadow = q.receiveShadow = true; head.add(q); return q }
   lay(new THREE.SphereGeometry(0.126, 40, 28), lid).scale.set(0.93, 1.03, 1.13)
@@ -76,10 +78,31 @@ export async function buildModCar(who: Who, livery: string, tyre: string | null,
   const sc = document.createElement('canvas'); sc.width = 64; sc.height = 160; const sg = sc.getContext('2d')!; sg.filter = 'blur(8px)'; sg.fillStyle = '#000'; sg.fillRect(13, 13, 38, 134)
   const blob = new THREE.Mesh(keep(new THREE.PlaneGeometry(2.5, 6.2).rotateX(-Math.PI / 2)), keep(new THREE.MeshBasicMaterial({ map: keep(new THREE.CanvasTexture(sc)), transparent: true, opacity: 0.82, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8 }))); blob.position.y = 0.012; car.add(blob)
 
+  // Another driver's paint over the same shape. Each mesh knows where it sits on a standing car, so moving flaps keep their paint.
+  const coats: { mesh: THREE.Mesh; own: THREE.Material; coat?: THREE.MeshPhysicalMaterial; rest: THREE.Matrix4 }[] = [], stickers: THREE.Object3D[] = [], sheet = { value: null as THREE.Texture | null }, own = [lid.color.getStyle(), trim.color.getStyle()]
+  car.updateMatrixWorld(true)
+  car.traverse((o) => { const mesh = o as THREE.Mesh, m = mesh.material as THREE.Material | undefined; if (!m?.name) return; if (sticker(m.name)) stickers.push(o); else if (painted(m.name)) coats.push({ mesh, own: m, rest: mesh.matrixWorld.clone() }) })
+  const wear = (l: Livery | null) => {
+    sheet.value = l?.map ?? null; lid.color.set(l?.lid ?? own[0]); trim.color.set(l?.trim ?? own[1])
+    for (const o of stickers) o.visible = !l
+    for (const q of coats) {
+      if (l && !q.coat) {
+        const body = painted(q.own.name) === 1 ? 1 : 0, m = (q.coat = keep(new THREE.MeshPhysicalMaterial({ name: q.own.name, normalMap: (q.own as THREE.MeshPhysicalMaterial).normalMap, roughness: 0.38, metalness: 0.08, clearcoat: 1, clearcoatRoughness: 0.06 })))
+        m.onBeforeCompile = (s) => {
+          s.uniforms.sheet = sheet; s.uniforms.rest = { value: q.rest }; s.uniforms.flank = { value: body }
+          s.vertexShader = 'uniform mat4 rest; varying vec3 cP, cN;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ncP = (rest * vec4(position, 1.)).xyz; cN = mat3(rest) * normal;')
+          s.fragmentShader = 'uniform sampler2D sheet; uniform float flank; varying vec3 cP, cN;\n' + WORN + s.fragmentShader.replace('#include <map_fragment>', 'diffuseColor.rgb = worn(sheet, cP, normalize(cN), flank);')
+        }
+        m.customProgramCacheKey = () => 'coat'
+      }
+      q.mesh.material = l ? q.coat! : q.own
+    }
+  }
+
   let open = 0
   const wheels = ['LF', 'RF', 'LR', 'RR'].map((c) => ({ g: spots['WHEEL_' + c], r: f.pivots['WHEEL_' + c][1] }))
   return {
-    car, body,
+    car, body, wear,
     set(v: number, dt: number, wheel: number, brake: boolean, along: number, across: number, opened: boolean) {
       open += ((opened ? 1 : 0) - open) * Math.min(1, dt * 7)
       for (const q of flaps) q.g.quaternion.slerpQuaternions(q.a, q.b, open)

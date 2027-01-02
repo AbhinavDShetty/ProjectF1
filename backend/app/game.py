@@ -1,6 +1,7 @@
 """Podium game: visitors pick a top three for each race and play against the model.
 
-No accounts: joining returns a secret token which the browser keeps. Data lives in
+Works without an account: joining returns a secret token which the browser keeps. Signing in links the player
+to the account, so it follows its owner to other devices. Data lives in
 Postgres when DATABASE_URL is set (needed on hosts that wipe their disk), else SQLite.
 """
 import datetime as dt
@@ -18,6 +19,7 @@ MODEL = "The model"
 SCHEMA = [
     "create table if not exists players (id text primary key, token text not null, name text not null, name_key text not null unique, created text not null)",
     "create table if not exists picks (player text not null, year integer not null, round integer not null, p1 text not null, p2 text not null, p3 text not null, at text not null, primary key (player, year, round))",
+    "create table if not exists links (account text primary key, player text not null unique)",
 ]
 
 
@@ -88,6 +90,16 @@ def join(name, who):
 def player(token):
     r = db.run("select id, name from players where token=?", digest(token or "")) if token else []
     return {"id": r[0][0], "name": r[0][1]} if r else None
+
+
+def linked(account):
+    r = db.run("select p.id, p.name from links l join players p on p.id=l.player where l.account=?", account)
+    return {"id": r[0][0], "name": r[0][1]} if r else None
+
+
+def link(account, pid):
+    """False if either side already belongs to someone else."""
+    return bool(db.run("insert into links values (?,?) on conflict do nothing returning player", account, pid))
 
 
 def save(pid, year, rnd, picks):

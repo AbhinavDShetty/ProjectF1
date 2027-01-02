@@ -8,7 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
-from . import game, rain, store, telemetry
+from . import account, auth, config, daily, game, guard, rain, store, telemetry
 from . import live as lv
 from .chances import chances
 from .config import F1DB_PATH
@@ -53,6 +53,7 @@ async def keep_model_pick():
 
 @contextlib.asynccontextmanager
 async def lifespan(_):
+    guard.warn()
     if not F1DB_PATH.exists():
         log.warning("First run: downloading the results database (about 15 MB)")
         await asyncio.to_thread(refresh)
@@ -63,8 +64,12 @@ async def lifespan(_):
         j.cancel()
 
 
-app = FastAPI(title="F1 dashboard API", lifespan=lifespan)
+# The list of every route is for developers, so a public server does not hand it out.
+app = FastAPI(title="F1 dashboard API", lifespan=lifespan, **({"docs_url": None, "redoc_url": None, "openapi_url": None} if config.LIVE else {}))
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.middleware("http")(guard.gate)
+app.include_router(auth.router)
+app.include_router(account.router)
 
 # Current look of each team: colour, and slug used by formula1.com's image server.
 TEAMS = {
@@ -336,6 +341,8 @@ def calendar(year: int):
 @app.get("/api/standings/{year}")
 def standings(year: int):
     ix = driver_index()
+    if year == dt.datetime.now(UTC).year and not q("select 1 from season_driver_standing where year=? limit 1", year):
+        year -= 1  # before the first race of a season, the last one still stands
     d = q("""select s.position_text pos, s.driver_id id, d.name, s.points, t.total_race_wins wins, t.total_podiums podiums,
              (select constructor_id from race_data x join race r on r.id=x.race_id where r.year=s.year and
               x.type='RACE_RESULT' and x.driver_id=s.driver_id order by r.date desc limit 1) team
@@ -585,18 +592,33 @@ class Picks(BaseModel):
 
 @app.post("/api/game/join")
 def game_join(body: Join, req: Request):
-    who = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "")).split(",")[0].strip()
     try:
-        return game.join(body.name, who)
+        if guard.reserved(body.name.strip()):
+            fail("That name could be mistaken for the people who run this site. Pick another.")
+        r, u = game.join(body.name, guard.who(req)), auth.user(req)
+        if u:
+            game.link(u["id"], r["id"])
+        return r
     except game.GameError as e:
         fail(e)
 
 
+def gamer(req, token):
+    """The player of the signed-in account on any device, else the one this browser keeps. The first meeting links them."""
+    u, mine = auth.user(req), game.player(token)
+    if not u:
+        return mine
+    own = game.linked(u["id"])
+    if not own and mine and game.link(u["id"], mine["id"]):
+        own = mine
+    return own
+
+
 @app.get("/api/game")
-def game_state(x_player: str = Header("")):
+def game_state(req: Request, x_player: str = Header("")):
     r = next_race()
     year, rnd = int(r["date"][:4]), int(r["round"])
-    me = game.player(x_player)
+    me = gamer(req, x_player)
     done = podiums(year)
     ix = driver_index()
     name = lambda ids: [{"id": d, "name": ix.get(d, {}).get("last", d)} for d in ids]
@@ -616,8 +638,8 @@ def game_state(x_player: str = Header("")):
 
 
 @app.post("/api/game/picks")
-def game_pick(body: Picks, x_player: str = Header("")):
-    me = game.player(x_player)
+def game_pick(body: Picks, req: Request, x_player: str = Header("")):
+    me = gamer(req, x_player)
     if not me:
         raise HTTPException(401, "Choose a player name first.")
     r = next_race()
@@ -630,6 +652,69 @@ def game_pick(body: Picks, x_player: str = Header("")):
     game.save(me["id"], year, rnd, body.picks)
     save_model_pick()
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ account, daily question and streak
+class Guess(BaseModel):
+    day: int
+    pick: str
+
+
+class Kept(BaseModel):
+    day: int
+    past: list[tuple[int, str]]
+
+
+def asked(day):
+    if not daily.near(day):
+        fail("That is not today's question.")
+    return daily.question(day, circuit_index().values())
+
+
+@app.get("/api/me")
+def me(day: int, req: Request, res: Response):
+    """Who is signed in, with their streak. Never an error for guests."""
+    res.headers["Cache-Control"] = "no-store"
+    u = auth.user(req, res)
+    return {"user": u and {k: v for k, v in u.items() if k not in ("id", "sid", "began")}, "streak": daily.streak(daily.history(u["id"]), day) if u else None, "google": auth.google_ready()}
+
+
+@app.get("/api/daily")
+def daily_get(day: int, req: Request, res: Response):
+    res.headers["Cache-Control"] = "no-store"
+    right, opts = asked(day)
+    u = auth.user(req)
+    mine = next((p for d, _, p in daily.history(u["id"]) if d == day), None) if u else None
+    return {"day": day, "path": right["path"], "options": [{"id": c["id"], "name": c["name"]} for c in opts],
+            "pick": mine, "answer": right["id"] if mine else None}
+
+
+@app.post("/api/daily")
+def daily_post(body: Guess, req: Request):
+    """Guests get the verdict too; their browser keeps it."""
+    right, opts = asked(body.day)
+    if body.pick not in {c["id"] for c in opts}:
+        fail("Pick one of the four tracks.")
+    u = auth.user(req)
+    if u:
+        daily.answer(u["id"], body.day, body.pick, body.pick == right["id"])
+    return {"answer": right["id"], "streak": daily.streak(daily.history(u["id"]), body.day) if u else None}
+
+
+@app.post("/api/daily/import")
+def daily_import(body: Kept, req: Request):
+    """Carry a guest's answers into their account: all of them into a new one, else only today's."""
+    u = auth.user(req)
+    if not u:
+        raise HTTPException(401, "Sign in first.")
+    asked(body.day)
+    fresh = not daily.history(u["id"])
+    for day, pick in body.past[-90:]:
+        if day == body.day or (fresh and body.day - 90 < day < body.day):
+            right, opts = daily.question(day, circuit_index().values())
+            if pick in {c["id"] for c in opts}:
+                daily.answer(u["id"], day, pick, pick == right["id"])
+    return daily.streak(daily.history(u["id"]), body.day)
 
 
 # ------------------------------------------------------------------ what if
@@ -747,6 +832,14 @@ async def tel_events(year: int):
     if not telemetry.FIRST <= year <= now:
         raise HTTPException(404, f"Telemetry covers {telemetry.FIRST} to {now}")
     return await _tel(telemetry.events(year))
+
+
+@app.get("/api/telemetry/circuit/{cid}")
+async def tel_circuit(cid: str):
+    """Every qualifying and race since 2023 at one circuit, newest first."""
+    if cid not in circuit_index():
+        raise HTTPException(404, "No such circuit")
+    return await _tel(telemetry.at_circuit(cid))
 
 
 @app.get("/api/telemetry/session/{key}")

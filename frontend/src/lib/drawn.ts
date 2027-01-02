@@ -50,28 +50,6 @@ export const roofPicture = () => draw(64, 64, (g) => {
   g.fillStyle = '#0002'; g.fillRect(0, 0, 64, 1.5)
 })
 
-/** Crossed pictures of four kinds of tree, in blocks so the ones out of view cost nothing. `list[kind]` holds [x, foot, z, height, width, turn]. */
-export function grove(group: THREE.Object3D, keep: <T extends { dispose(): void }>(x: T) => T, leaves: THREE.Texture, list: number[][][], leaf = [102, 112, 58]) {
-  const own = new THREE.Color().setRGB(leaf[0] / 255, leaf[1] / 255, leaf[2] / 255, THREE.SRGBColorSpace), usual = new THREE.Color().setRGB(102 / 255, 112 / 255, 58 / 255, THREE.SRGBColorSpace), mild = (a: number, b: number) => Math.max(0.7, Math.min(1.5, (a / b) * 1.25)), tint = [mild(own.r, usual.r), mild(own.g, usual.g), mild(own.b, usual.b)]
-  const mat = keep(new THREE.MeshLambertMaterial({ map: leaves, alphaTest: 0.3, alphaToCoverage: true, side: THREE.DoubleSide }))
-  mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;') }
-  const UP = new THREE.Vector3(0, 1, 0), turn = new THREE.Quaternion(), at = new THREE.Vector3(), size = new THREE.Vector3(), c = new THREE.Color(), t = new THREE.Matrix4()
-  list.forEach((some, a) => {
-    if (!some.length) return
-    const pos: number[] = [], uv: number[] = [], nor: number[] = [], ix: number[] = []
-    for (let k = 0; k < 3; k++) { const c = Math.cos((k * Math.PI) / 3) / 2, d = Math.sin((k * Math.PI) / 3) / 2, b = k * 4; for (const [s, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { pos.push(c * s, y, d * s); uv.push((a + (s + 1) / 2) / 4, y); nor.push(c * s * 0.9, 0.75, d * s * 0.9) } ix.push(b, b + 1, b + 2, b, b + 2, b + 3) }
-    const g = keep(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(ix)
-    const blocks = new Map<string, number[][]>()
-    for (const q of some) { const k = `${Math.floor(q[0] / 160)},${Math.floor(q[2] / 160)}`; (blocks.get(k) ?? blocks.set(k, []).get(k)!).push(q) }
-    let i = 0
-    for (const near of blocks.values()) {
-      const m = keep(new THREE.InstancedMesh(g, mat, near.length))
-      near.forEach((q, j) => { m.setMatrixAt(j, t.compose(at.set(q[0], q[1], q[2]), turn.setFromAxisAngle(UP, q[5]), size.set(q[4], q[3], q[4]))); const b = 0.72 + rand(++i + a * 99) * 0.42; m.setColorAt(j, c.setRGB(b * (0.56 + rand(i + 9) * 0.18) * tint[0], b * 0.86 * tint[1], b * 0.62 * tint[2])) })
-      m.computeBoundingSphere(); m.castShadow = true; group.add(m)
-    }
-  })
-}
-
 /** Faint wear for painted surfaces, almost white so the paint keeps its colour. */
 export const wornPicture = () => draw(256, 256, (g) => {
   g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256)

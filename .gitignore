@@ -13,3 +13,4 @@ next-env.d.ts
 *.tsbuildinfo
 backend/data/game.db
 frontend/public/local/
+backend/data/secret.key
